@@ -1324,18 +1324,21 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
        states provide separation without milky gray fills. */
     --background: #000;
     --surface-raised: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --foreground: var(--color-neutral-100);
+    --foreground: #ffffff;
     --card: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --card-foreground: var(--color-neutral-100);
+    --card-foreground: #ffffff;
     --popover: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
-    --popover-foreground: var(--color-neutral-100);
+    --popover-foreground: #ffffff;
     --primary: oklch(0.571 0.21 264);
     --secondary: --alpha(var(--color-white) / 3%);
-    --secondary-foreground: var(--color-neutral-100);
+    --secondary-foreground: #ffffff;
     --muted: --alpha(var(--color-white) / 3%);
-    --muted-foreground: var(--color-neutral-400);
+    --muted-foreground: #d4d4d8;
+    --placeholder: #d4d4d8;
+    --secondary-label: #d4d4d8;
+    --icon-muted: #d4d4d8;
     --accent: --alpha(var(--color-white) / 4%);
-    --accent-foreground: var(--color-neutral-100);
+    --accent-foreground: #ffffff;
     /* A user turn sits above the composer tone, level with the selected sidebar row. */
     --message-surface: color-mix(in srgb, var(--color-neutral-950) 92%, var(--color-white));
     --error: color-mix(in srgb, var(--color-red-500) 90%, var(--color-white));
@@ -1389,15 +1392,17 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   @variant dark {
     --background: #000;
-    --foreground: #f1f3f7;
+    --foreground: #ffffff;
     --card: #000;
     --card-foreground: var(--foreground);
     --accent: #191a1d;
-    --accent-foreground: #f7f9ff;
+    --accent-foreground: #ffffff;
     --muted: #0a0a0a;
-    --muted-foreground: #a3a3a3;
-    --border: rgb(255 255 255 / 8%);
-    --input: rgb(255 255 255 / 18%);
+    --muted-foreground: #e4e4e7;
+    --placeholder: #e4e4e7;
+    --icon-muted: #e4e4e7;
+    --border: rgb(255 255 255 / 12%);
+    --input: rgb(255 255 255 / 22%);
     --sidebar: var(--card);
     --sidebar-foreground: var(--foreground);
     --sidebar-muted-foreground: var(--muted-foreground);
@@ -1407,8 +1412,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --sidebar-row-selected: color-mix(in srgb, var(--contrast-foreground) 7%, transparent);
     --sidebar-border: var(--border);
     --sidebar-stage-fade: var(--card);
-    /* Row metadata sits a step below read titles (75% white). */
-    --secondary-label: #8f8f8f;
+    /* Crisp high-contrast secondary metadata on black. */
+    --secondary-label: #d4d4d8;
   }
 }
 

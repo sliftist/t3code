@@ -333,7 +333,7 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
     PORT: String(webPort),
     // Vite's loadRepoEnv can restore HOST, or this, from .env; set in every mode, it keeps
     // Vite's bind on the announced URL.
-    T3CODE_DEV_WEB_HOST: DEV_WEB_LOOPBACK_HOST,
+    T3CODE_DEV_WEB_HOST: baseEnv.T3CODE_DEV_WEB_HOST?.trim() || DEV_WEB_LOOPBACK_HOST,
     VITE_DEV_SERVER_URL: devUrl?.toString() ?? `http://${DEV_WEB_LOOPBACK_HOST}:${webPort}`,
   };
 

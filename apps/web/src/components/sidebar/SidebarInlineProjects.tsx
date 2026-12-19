@@ -1,0 +1,169 @@
+import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
+import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import { T, useGT } from "gt-react";
+import { CheckIcon, FolderIcon, FolderPlusIcon, SettingsIcon } from "lucide-react";
+
+import { cn } from "~/lib/utils";
+import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
+import { textDirection } from "~/textDirection";
+import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
+import { ProjectFavicon } from "../ProjectFavicon";
+
+export interface SidebarInlineProjectsProps {
+  readonly scopeGroups: readonly SidebarProjectSnapshot[];
+  readonly projectScopeKeys: readonly string[];
+  readonly showProjectEnvironments: boolean;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
+  readonly onSetProjectScopeKeys: (keys: readonly string[]) => void;
+  readonly onToggleProjectScopeKey: (key: string) => void;
+  readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
+  readonly onOpenAddProject: () => void;
+}
+
+export function SidebarInlineProjects({
+  scopeGroups,
+  projectScopeKeys,
+  showProjectEnvironments,
+  primaryEnvironmentId,
+  environmentMachineById,
+  onSetProjectScopeKeys,
+  onToggleProjectScopeKey,
+  onOpenProjectSettings,
+  onOpenAddProject,
+}: SidebarInlineProjectsProps) {
+  const gt = useGT();
+  const selectedSet = new Set(projectScopeKeys);
+  const allSelected = projectScopeKeys.length === 0;
+
+  return (
+    <div className="mt-1.5 flex flex-col border-b border-sidebar-border pb-1.5">
+      <div className="mb-1 flex items-center justify-between px-2">
+        <span className="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase select-none">
+          <T>Projects</T>
+        </span>
+        <button
+          type="button"
+          onClick={onOpenAddProject}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover"
+        >
+          <FolderPlusIcon className="size-3.5 shrink-0" />
+          <span>
+            <T>Add project</T>
+          </span>
+        </button>
+      </div>
+
+      {/* Independent scroll container capped at ~5-6 rows so threads stay visible below */}
+      <div
+        role="listbox"
+        aria-label={gt`Projects`}
+        className="flex max-h-[174px] flex-col gap-0.5 overflow-y-auto overscroll-contain pr-0.5"
+      >
+        <button
+          type="button"
+          role="option"
+          aria-selected={allSelected}
+          onClick={() => onSetProjectScopeKeys([])}
+          className={cn(
+            "group flex h-7 w-full shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs transition-colors",
+            allSelected
+              ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
+              : "text-sidebar-foreground hover:bg-sidebar-row-hover",
+          )}
+        >
+          <span className="relative flex shrink-0">
+            <FolderIcon className="size-4 shrink-0" />
+            {allSelected ? (
+              <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-2.5 place-items-center rounded-full bg-primary ring-1 ring-sidebar">
+                <CheckIcon
+                  className="size-1.5 text-primary-foreground"
+                  strokeWidth={4}
+                  aria-hidden
+                />
+              </span>
+            ) : null}
+          </span>
+          <span className="min-w-0 flex-1 truncate">
+            <T>All projects</T>
+          </span>
+        </button>
+
+        {scopeGroups.map((project) => {
+          const isSelected = selectedSet.has(project.projectKey);
+          return (
+            <div
+              key={project.projectKey}
+              className={cn(
+                "group flex h-7 w-full shrink-0 items-center rounded-md text-xs transition-colors",
+                isSelected
+                  ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
+                  : "text-sidebar-foreground hover:bg-sidebar-row-hover",
+              )}
+            >
+              <button
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey) {
+                    onToggleProjectScopeKey(project.projectKey);
+                  } else {
+                    onSetProjectScopeKeys([project.projectKey]);
+                  }
+                }}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  onOpenProjectSettings(project);
+                }}
+                className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 px-2 text-left"
+              >
+                <span className="relative flex shrink-0">
+                  <ProjectFavicon
+                    project={project}
+                    fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
+                    className="size-4 shrink-0"
+                    defer
+                  />
+                  {isSelected ? (
+                    <span className="pointer-events-none absolute -right-1 -bottom-1 grid size-2.5 place-items-center rounded-full bg-primary ring-1 ring-sidebar">
+                      <CheckIcon
+                        className="size-1.5 text-primary-foreground"
+                        strokeWidth={4}
+                        aria-hidden
+                      />
+                    </span>
+                  ) : null}
+                </span>
+                <span
+                  className="min-w-0 flex-1 truncate"
+                  dir={textDirection(project.displayName) ?? "auto"}
+                >
+                  {project.displayName}
+                </span>
+                {showProjectEnvironments ? (
+                  <ProjectEnvironmentBadge
+                    group={project}
+                    primaryEnvironmentId={primaryEnvironmentId}
+                    machineByEnvironmentId={environmentMachineById}
+                  />
+                ) : null}
+              </button>
+              <button
+                type="button"
+                aria-label={gt`Project settings for ${{ project: project.displayName }}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpenProjectSettings(project);
+                }}
+                className="mr-1 grid size-5 shrink-0 cursor-pointer place-items-center rounded text-sidebar-muted-foreground opacity-0 transition-opacity hover:bg-sidebar-row-hover hover:text-sidebar-foreground group-hover:opacity-100 focus-visible:opacity-100"
+              >
+                <SettingsIcon className="size-3" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
