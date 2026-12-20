@@ -4583,6 +4583,7 @@ export default function ChatView(props: ChatViewProps) {
                                 phase={phase}
                                 canSteer={canSteer}
                                 canInterrupt={canInterruptRunningThread}
+                                activeWorkStartedAt={activeWorkStartedAt}
                                 isSendBusy={
                                   (isSendBusy && !sendQueuesBehindSetup) ||
                                   (setupQueueSendThreadKey !== null &&

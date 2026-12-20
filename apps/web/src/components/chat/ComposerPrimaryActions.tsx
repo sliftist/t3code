@@ -50,6 +50,7 @@ interface ComposerPrimaryActionsProps {
   pendingAction: PendingActionState | null;
   isRunning: boolean;
   canInterrupt: boolean;
+  activeWorkStartedAt?: string | null;
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
@@ -161,12 +162,48 @@ function useStopPhase(input: {
   return [stopPhase, requestStop] as const;
 }
 
+export function formatStopElapsed(elapsedMs: number): string {
+  const safeMs = Math.max(0, elapsedMs);
+  const totalSeconds = Math.floor(safeMs / 1000);
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+  const minutes = safeMs / 60_000;
+  if (minutes < 9.95) {
+    return `${Number(minutes.toFixed(1))}m`;
+  }
+  const wholeMinutes = Math.round(minutes);
+  if (wholeMinutes < 60) {
+    return `${wholeMinutes}m`;
+  }
+  const hours = safeMs / 3_600_000;
+  if (hours < 9.95) {
+    return `${Number(hours.toFixed(1))}h`;
+  }
+  return `${Math.round(hours)}h`;
+}
+
+function useElapsedLabel(startedAt: string | null | undefined): string | null {
+  const startedAtMs = startedAt ? Date.parse(startedAt) : Number.NaN;
+  const validStart = Number.isFinite(startedAtMs);
+  const [now, setNow] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks the running elapsed label while active
+  useEffect(() => {
+    if (!validStart) return;
+    const interval = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [validStart]);
+  if (!validStart) return null;
+  return formatStopElapsed(Math.max(0, now - startedAtMs));
+}
+
 function StopGenerationButton({
   stopPhase,
   canOperateThread,
   insidePendingAction,
   stopShortcutLabel,
   preserveComposerFocusOnPointerDown,
+  activeWorkStartedAt,
   onStop,
 }: {
   stopPhase: StopPhase;
@@ -174,10 +211,12 @@ function StopGenerationButton({
   insidePendingAction: boolean;
   stopShortcutLabel: string | null;
   preserveComposerFocusOnPointerDown: boolean;
+  activeWorkStartedAt?: string | null;
   onStop: () => void;
 }) {
   const gt = useGT();
   const isStopDisabled = stopPhase === "pending";
+  const elapsedLabel = useElapsedLabel(activeWorkStartedAt);
   return (
     <SharedTooltipTrigger
       render={
@@ -185,7 +224,13 @@ function StopGenerationButton({
           type="button"
           className={cn(
             "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none",
-            insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
+            elapsedLabel !== null
+              ? insidePendingAction
+                ? "h-8 min-w-8 px-1.5 text-2xs font-semibold tabular-nums leading-none sm:h-7 sm:min-w-7"
+                : "h-8 min-w-8 px-2 text-2xs font-semibold tabular-nums leading-none"
+              : insidePendingAction
+                ? "size-8 sm:size-7"
+                : "size-8 sm:h-8 sm:w-8",
           )}
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
           disabled={!canOperateThread || isStopDisabled}
@@ -201,9 +246,13 @@ function StopGenerationButton({
             : gt({ context: "verb, stops the running agent" })`Interrupt`
       }
     >
-      <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-        <rect x="2" y="2" width="8" height="8" rx="1.5" />
-      </svg>
+      {elapsedLabel !== null ? (
+        <span aria-hidden="true">{elapsedLabel}</span>
+      ) : (
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+          <rect x="2" y="2" width="8" height="8" rx="1.5" />
+        </svg>
+      )}
     </SharedTooltipTrigger>
   );
 }
@@ -214,6 +263,7 @@ export function CollapsedComposerStopAction({
   stopShortcutLabel = null,
   canOperateThread,
   canInterrupt,
+  activeWorkStartedAt = null,
   runId,
   hasSendableContent,
   isEditingQueuedMessage,
@@ -224,6 +274,7 @@ export function CollapsedComposerStopAction({
   stopShortcutLabel?: string | null;
   canOperateThread: boolean;
   canInterrupt: boolean;
+  activeWorkStartedAt?: string | null;
   runId: string | null;
   hasSendableContent: boolean;
   isEditingQueuedMessage: boolean;
@@ -263,6 +314,7 @@ export function CollapsedComposerStopAction({
         insidePendingAction={false}
         stopShortcutLabel={stopShortcutLabel}
         preserveComposerFocusOnPointerDown
+        activeWorkStartedAt={activeWorkStartedAt}
         onStop={() => requestStop(true)}
       />
     </span>
@@ -276,6 +328,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   pendingAction,
   isRunning,
   canInterrupt,
+  activeWorkStartedAt = null,
   runId = null,
   followUpBehavior = "steer",
   canSteer = true,
@@ -365,6 +418,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       insidePendingAction={insidePendingAction}
       stopShortcutLabel={stopShortcutLabel}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
+      activeWorkStartedAt={activeWorkStartedAt}
       onStop={() => requestStop(true)}
     />
   );
