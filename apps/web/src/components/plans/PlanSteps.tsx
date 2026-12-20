@@ -338,13 +338,14 @@ function StepRow({
     report(changeSharedPlan({ ...fields, plan: plan.id, step: step.name }));
 
   return (
-    <div
-      className={cn(
-        "border-l-2 py-1.5 pl-2",
-        done ? "border-success" : active ? "border-warning" : "border-border",
-        isTop && "border-b border-b-border/50",
-      )}
-    >
+    <div className={cn("relative py-1.5 pl-2.5", isTop && "border-b border-b-border/50")}>
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute top-1 bottom-1 left-0 w-0.5 rounded-full",
+          done ? "bg-success" : active ? "bg-warning" : "bg-border",
+        )}
+      />
       <div className="group/row flex min-w-0 items-start gap-1.5">
         <button
           type="button"
