@@ -241,15 +241,27 @@ function report(change: Promise<unknown>): void {
   );
 }
 
+/** What was folded or opened by hand: all steps at once, and since then single ones by name. */
+export interface StepFolds {
+  readonly all: boolean | null;
+  readonly steps: Readonly<Record<string, boolean>>;
+}
+
+export const DEFAULT_FOLDS: StepFolds = { all: null, steps: {} };
+
 export function StepList({
   plan,
   steps,
   under,
+  folds,
+  onFold,
   onEdit,
 }: {
   readonly plan: SharedPlan;
   readonly steps: readonly SharedPlanStep[];
   readonly under?: string;
+  readonly folds: StepFolds;
+  readonly onFold: (folds: StepFolds) => void;
   readonly onEdit: (target: PlanTextTarget) => void;
 }) {
   return (
@@ -262,6 +274,8 @@ export function StepList({
           isTop={under === undefined}
           previous={steps[index - 1]?.name}
           next={steps[index + 1]?.name}
+          folds={folds}
+          onFold={onFold}
           onEdit={onEdit}
         />
       ))}
@@ -297,6 +311,8 @@ function StepRow({
   isTop,
   previous,
   next,
+  folds,
+  onFold,
   onEdit,
 }: {
   readonly plan: SharedPlan;
@@ -304,16 +320,18 @@ function StepRow({
   readonly isTop: boolean;
   readonly previous: string | undefined;
   readonly next: string | undefined;
+  readonly folds: StepFolds;
+  readonly onFold: (folds: StepFolds) => void;
   readonly onEdit: (target: PlanTextTarget) => void;
 }) {
   const gt = useGT();
   const [finishing, setFinishing] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [folded, setFolded] = useState<boolean | null>(null);
   const done = step.finished !== undefined;
   const active = !done && step.started !== undefined;
-  // Finished work is folded until asked for.
-  const isFolded = folded ?? done;
+  // Finished work, and top-level steps nobody works on, are folded until asked for.
+  const isFolded =
+    folds.steps[step.name] ?? folds.all ?? (done || (isTop && step.claim === undefined));
   const hasMore = Boolean(step.description || step.notes || step.result || step.steps.length > 0);
   const bars = plan.progress.filter((bar) => bar.steps.includes(step.name));
   const change = (fields: Omit<SharedPlanChange, "plan" | "step">) =>
@@ -333,7 +351,7 @@ function StepRow({
           aria-expanded={!isFolded}
           aria-label={isFolded ? gt`Show details` : gt`Hide details`}
           disabled={!hasMore}
-          onClick={() => setFolded(!isFolded)}
+          onClick={() => onFold({ ...folds, steps: { ...folds.steps, [step.name]: !isFolded } })}
           className="mt-0.5 shrink-0 cursor-pointer text-muted-foreground hover:text-foreground disabled:invisible"
         >
           {isFolded ? (
@@ -479,7 +497,14 @@ function StepRow({
           <ProgressBar key={bar.title} bar={bar} />
         ))}
         {isFolded || step.steps.length === 0 ? null : (
-          <StepList plan={plan} steps={step.steps} under={step.name} onEdit={onEdit} />
+          <StepList
+            plan={plan}
+            steps={step.steps}
+            under={step.name}
+            folds={folds}
+            onFold={onFold}
+            onEdit={onEdit}
+          />
         )}
       </div>
     </div>

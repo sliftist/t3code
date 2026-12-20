@@ -4,6 +4,8 @@ import { T, useGT } from "gt-react";
 import {
   BrushCleaningIcon,
   ChevronLeftIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   ListChecksIcon,
   PencilIcon,
   PlusIcon,
@@ -20,6 +22,7 @@ import { PlanPaneHeader } from "./PlanPaneHeader";
 import {
   agoText,
   countFinished,
+  DEFAULT_FOLDS,
   PlanText,
   ProgressBar,
   StepList,
@@ -154,6 +157,7 @@ function PlanView({
 }) {
   const gt = useGT();
   const [editing, setEditing] = useState<PlanTextTarget | null>(null);
+  const [folds, setFolds] = useState(DEFAULT_FOLDS);
   const [deleting, setDeleting] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const finished = countFinished(plan.steps);
@@ -191,6 +195,28 @@ function PlanView({
             <PencilIcon aria-hidden />
             <T>Edit plan</T>
           </Button>
+          {plan.steps.length === 0 ? null : (
+            <>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setFolds({ all: true, steps: {} })}
+              >
+                <ChevronsDownUpIcon aria-hidden />
+                <T>Collapse all</T>
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setFolds({ all: false, steps: {} })}
+              >
+                <ChevronsUpDownIcon aria-hidden />
+                <T>Expand all</T>
+              </Button>
+            </>
+          )}
           {finished === 0 ? null : cleaning ? (
             <>
               <Button type="button" size="xs" variant="destructive" onClick={cleanUp}>
@@ -237,7 +263,13 @@ function PlanView({
       {loose.map((bar) => (
         <ProgressBar key={bar.title} bar={bar} />
       ))}
-      <StepList plan={plan} steps={plan.steps} onEdit={setEditing} />
+      <StepList
+        plan={plan}
+        steps={plan.steps}
+        folds={folds}
+        onFold={setFolds}
+        onEdit={setEditing}
+      />
     </div>
   );
 }
