@@ -26,7 +26,7 @@ import { Switch } from "../ui/switch";
 import type { ComposerControlSize } from "./ComposerControl";
 import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
 import { composerFloatingLayerProps, focusCheckedPermission } from "./composerEventScope";
-import { EffortGlyph, FastBolt, resolveEffortGlyph } from "./EffortGlyph";
+import { EffortGlyph, effortToneClassName, FastBolt, resolveEffortGlyph } from "./EffortGlyph";
 import { DockedPickerContext } from "./ProviderModelPicker";
 import {
   getTraitsSectionVisibility,
@@ -113,15 +113,14 @@ export function describeComposerEffort(
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;
   const ultrathink = visibility.ultrathinkPromptControlled && reasoning === primary;
-  const glyph =
-    reasoning?.type === "select"
-      ? resolveEffortGlyph(
-          reasoning,
-          ultrathink
-            ? "ultrathink"
-            : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection),
-        )
-      : null;
+  const level =
+    reasoning?.type !== "select"
+      ? null
+      : ultrathink
+        ? "ultrathink"
+        : getDescriptorStringValue(reasoning, modelSelection, traits.reportedModelSelection);
+  const glyph = reasoning?.type === "select" ? resolveEffortGlyph(reasoning, level) : null;
+  const tone = effortToneClassName(level, glyph);
   // Workflow levels such as Ultracode always show their name; the setting names every level.
   const word = glyph
     ? (glyph.special ?? (effortDisplay === "label" ? glyph.label : null))
@@ -159,11 +158,13 @@ export function describeComposerEffort(
         )}
       >
         {word ? (
-          <span data-composer-control-label className="max-w-24 truncate">
+          <span data-composer-control-label className={cn("max-w-24 truncate font-medium", tone)}>
             {word}
           </span>
         ) : glyph ? (
-          <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
+          <span className={cn("inline-flex", tone)}>
+            <EffortGlyph count={glyph.count} filled={glyph.filled} size={size} />
+          </span>
         ) : null}
         {display.speedIcon ? <FastBolt ultra={display.speedIcon === "ultrafast"} /> : null}
         {display.ultracode ? (
@@ -190,6 +191,7 @@ const COLUMN_LABEL = "px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs
 
 function ColumnRow(props: {
   label: string;
+  labelClassName?: string | undefined;
   /** Shown on hover; the column is too narrow to print it under the label. */
   description?: string | undefined;
   selected: boolean;
@@ -215,7 +217,7 @@ function ColumnRow(props: {
   } as const;
   const content = (
     <>
-      <span className="min-w-0 flex-1 truncate">{props.label}</span>
+      <span className={cn("min-w-0 flex-1 truncate", props.labelClassName)}>{props.label}</span>
       {props.selected ? (
         <>
           {props.isDefault ? (
@@ -365,6 +367,10 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
         <ColumnRow
           key={option.id}
           label={option.label}
+          labelClassName={effortToneClassName(
+            option.id,
+            resolveEffortGlyph(control.descriptor, option.id),
+          )}
           selected={option.id === value}
           tabStop={shown ? option.id === value : index === 0}
           description={option.description}

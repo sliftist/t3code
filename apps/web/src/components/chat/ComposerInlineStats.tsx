@@ -284,7 +284,7 @@ export function ComposerInlineStats({
               {contextWindow.inputTokens != null ? (
                 <span className="text-muted-foreground">
                   {contextWindow.cachedInputTokens != null && contextWindow.cachedInputTokens > 0
-                    ? gt`Input: ${{ tokens: contextWindow.inputTokens.toLocaleString(locale) }}, ${{ cached: contextWindow.cachedInputTokens.toLocaleString(locale) }} cached`
+                    ? gt`Input: ${{ cached: contextWindow.cachedInputTokens.toLocaleString(locale) }} from cache, ${{ fresh: Math.max(0, contextWindow.inputTokens - contextWindow.cachedInputTokens).toLocaleString(locale) }} new`
                     : gt`Input: ${{ tokens: contextWindow.inputTokens.toLocaleString(locale) }}`}
                 </span>
               ) : null}

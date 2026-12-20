@@ -326,7 +326,15 @@ function openIntentView(
     case "add-project":
       return {
         addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
-        groups: [{ value: ADD_PROJECT_ENTRY_GROUP, label: "", items: [] }],
+        groups: [
+          {
+            value: intent.environmentId
+              ? `sources:${intent.environmentId}`
+              : ADD_PROJECT_ENTRY_GROUP,
+            label: "",
+            items: [],
+          },
+        ],
       };
     case "new-thread-in":
       return {
@@ -671,8 +679,8 @@ function OpenCommandPaletteDialog(props: {
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
   const [pendingBrowseItemValue, setPendingBrowseItemValue] = useState<string | null>(null);
-  const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
-    null,
+  const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(() =>
+    props.openIntent?.kind === "add-project" ? (props.openIntent.environmentId ?? null) : null,
   );
   const [isPickingProjectFolder, setIsPickingProjectFolder] = useState(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
@@ -1443,7 +1451,17 @@ function OpenCommandPaletteDialog(props: {
       });
     }
 
-    return [{ value: `sources:${environmentId}`, label: gt`Sources`, items: sourceItems }];
+    const machine = environments.find((entry) => entry.environmentId === environmentId)?.label;
+    return [
+      {
+        value: `sources:${environmentId}`,
+        label:
+          environments.length > 1 && machine !== undefined
+            ? gt`Add a project on ${{ machine }}`
+            : gt`Sources`,
+        items: sourceItems,
+      },
+    ];
   };
 
   const startAddProjectSourceSelection = (environmentId: EnvironmentId): void => {

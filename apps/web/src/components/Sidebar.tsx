@@ -273,6 +273,7 @@ import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { isMainPaneCollapsed, setMainPaneCollapsed } from "../splitPaneStore";
+import { SidebarEnvironments } from "./sidebar/SidebarEnvironments";
 import { SidebarInlineProjects } from "./sidebar/SidebarInlineProjects";
 import {
   composerDraftHasUserContent,
@@ -1207,6 +1208,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const openAddProjectCommandPalette = useStableCallback(() => {
     if (isMobile) setOpenMobile(false);
     openCommandPalette({ open: "add-project" });
+  });
+  const openAddProjectOn = useStableCallback((environmentId: EnvironmentId) => {
+    if (isMobile) setOpenMobile(false);
+    openCommandPalette({ open: "add-project", environmentId });
   });
   const routeThreadRef = resolveActiveThreadRouteRef(
     routeTarget,
@@ -3807,6 +3812,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            <SidebarEnvironments onAddProject={openAddProjectOn} />
             <SidebarInlineProjects
               scopeGroups={scopeGroups}
               projectScopeKeys={projectScopeKeys}

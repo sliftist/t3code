@@ -51,6 +51,40 @@ export function resolveEffortGlyph(descriptor: SelectDescriptor, current: string
   };
 }
 
+const LOW = "text-blue-600 dark:text-blue-400";
+const MEDIUM = "text-emerald-600 dark:text-emerald-400";
+const HIGH = "text-red-600 dark:text-red-400";
+const ABOVE_HIGH = "text-fuchsia-600 dark:text-fuchsia-400";
+
+const TONE_BY_LEVEL: Readonly<Record<string, string>> = {
+  minimal: LOW,
+  low: LOW,
+  medium: MEDIUM,
+  high: HIGH,
+  xhigh: ABOVE_HIGH,
+  max: ABOVE_HIGH,
+  ultra: ABOVE_HIGH,
+  ultracode: ABOVE_HIGH,
+  ultrathink: ABOVE_HIGH,
+};
+
+/**
+ * The text color of a reasoning level: blue for low, green for medium, red for high, and purple
+ * above that. An agent's own level names are colored by their place in its list; off and default
+ * have no color.
+ */
+export function effortToneClassName(
+  level: string | null,
+  place?: { readonly count: number; readonly filled: number } | null,
+): string | undefined {
+  if (level === null || NAMED_LEVELS.has(level) || TONE_BY_LEVEL[level] !== undefined) {
+    return level === null ? undefined : TONE_BY_LEVEL[level];
+  }
+  if (!place || place.filled === 0) return undefined;
+  const share = place.filled / place.count;
+  return share <= 1 / 3 ? LOW : share <= 2 / 3 ? MEDIUM : HIGH;
+}
+
 /** Bar heights that rise by one whole-pixel step, from about half height up to `maxBar`. */
 function effortBarHeights(count: number, maxBar: number): number[] {
   // Rounding each bar separately mixes 1px and 2px steps, so round the step once.

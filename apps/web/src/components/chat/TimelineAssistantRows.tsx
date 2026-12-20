@@ -335,11 +335,19 @@ function AssistantTurnTokenUsage({
   if (!tokenUsage) return null;
 
   const hasInOut = tokenUsage.inputTokens !== undefined || tokenUsage.outputTokens !== undefined;
+  const { inputTokens, cachedInputTokens } = tokenUsage;
+  // What was read from the cache is far cheaper, so it is shown apart from the rest.
+  const newInputTokens =
+    inputTokens !== undefined && cachedInputTokens !== undefined
+      ? Math.max(0, inputTokens - cachedInputTokens)
+      : null;
   const compactText = hasInOut
     ? [
-        tokenUsage.inputTokens !== undefined
-          ? `${formatContextWindowTokens(tokenUsage.inputTokens, locale)} in`
-          : null,
+        inputTokens === undefined
+          ? null
+          : newInputTokens === null || cachedInputTokens === undefined
+            ? `${formatContextWindowTokens(inputTokens, locale)} in`
+            : `${formatContextWindowTokens(cachedInputTokens, locale)} cached + ${formatContextWindowTokens(newInputTokens, locale)} new in`,
         tokenUsage.outputTokens !== undefined
           ? `${formatContextWindowTokens(tokenUsage.outputTokens, locale)} out`
           : null,
@@ -363,11 +371,18 @@ function AssistantTurnTokenUsage({
               ? gt`Turn context: ${{ used: tokenUsage.usedTokens.toLocaleString(locale) }} / ${{ max: tokenUsage.maxTokens.toLocaleString(locale) }} tokens`
               : gt`Turn tokens: ${{ used: tokenUsage.usedTokens.toLocaleString(locale) }}`}
           </span>
-          {tokenUsage.inputTokens !== undefined ? (
+          {newInputTokens !== null && cachedInputTokens !== undefined ? (
+            <>
+              <span className="text-muted-foreground">
+                {gt`Input from cache: ${{ tokens: cachedInputTokens.toLocaleString(locale) }}`}
+              </span>
+              <span className="text-muted-foreground">
+                {gt`New input, not from cache: ${{ tokens: newInputTokens.toLocaleString(locale) }}`}
+              </span>
+            </>
+          ) : inputTokens !== undefined ? (
             <span className="text-muted-foreground">
-              {tokenUsage.cachedInputTokens !== undefined && tokenUsage.cachedInputTokens > 0
-                ? gt`Input: ${{ tokens: tokenUsage.inputTokens.toLocaleString(locale) }} (${{ cached: tokenUsage.cachedInputTokens.toLocaleString(locale) }} cached)`
-                : gt`Input: ${{ tokens: tokenUsage.inputTokens.toLocaleString(locale) }}`}
+              {gt`Input: ${{ tokens: inputTokens.toLocaleString(locale) }}`}
             </span>
           ) : null}
           {tokenUsage.outputTokens !== undefined ? (
