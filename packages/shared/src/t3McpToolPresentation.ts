@@ -55,6 +55,9 @@ export type T3McpToolSummaryAction =
   | "environment-link"
   | "environment-unlink"
   | "environment-update"
+  | "plan-read"
+  | "plan-claim"
+  | "plan-update"
   | "theme-read"
   | "theme-set"
   | "widget-set"
@@ -450,6 +453,9 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Update", "Updating", "Updated", "environment preferences"],
     "environment-update",
   ),
+  t3_plan_read: tool(["Read", "Reading", "Read", "a shared plan"], "plan-read"),
+  t3_plan_claim: tool(["Claim", "Claiming", "Claimed", "a plan step"], "plan-claim"),
+  t3_plan_update: tool(["Update", "Updating", "Updated", "a shared plan"], "plan-update"),
   t3_theme_read: tool(["Read", "Reading", "Read", "themes"], "theme-read"),
   t3_theme_set: tool(["Set", "Setting", "Set", "the theme"], "theme-set"),
   t3_widget_set: tool(["Set", "Setting", "Set", "a Home Screen widget"], "widget-set"),

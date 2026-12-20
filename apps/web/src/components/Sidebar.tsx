@@ -3814,6 +3814,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onToggleProjectScopeKey={toggleProjectScopeKey}
               onOpenProjectSettings={openProjectSettings}
               onOpenAddProject={openAddProjectCommandPalette}
+              onOpenPlans={() => {
+                if (isMobile) setOpenMobile(false);
+                void router.navigate({
+                  to: "/plans",
+                  ...(isMainPaneCollapsed()
+                    ? {
+                        search: (prev) => ({ ...prev, main: undefined }),
+                      }
+                    : {}),
+                });
+              }}
               onOpenNotes={() => {
                 if (isMobile) setOpenMobile(false);
                 void router.navigate({

@@ -1,7 +1,14 @@
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { CheckIcon, FolderIcon, FolderPlusIcon, SettingsIcon, StickyNoteIcon } from "lucide-react";
+import {
+  CheckIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  ListChecksIcon,
+  SettingsIcon,
+  StickyNoteIcon,
+} from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
@@ -21,6 +28,7 @@ export interface SidebarInlineProjectsProps {
   readonly onOpenProjectSettings: (projectGroup: SidebarProjectSnapshot) => void;
   readonly onOpenAddProject: () => void;
   readonly onOpenNotes: () => void;
+  readonly onOpenPlans: () => void;
 }
 
 export function SidebarInlineProjects({
@@ -35,6 +43,7 @@ export function SidebarInlineProjects({
   onOpenProjectSettings,
   onOpenAddProject,
   onOpenNotes,
+  onOpenPlans,
 }: SidebarInlineProjectsProps) {
   const gt = useGT();
   const selectedSet = new Set(projectScopeKeys);
@@ -49,6 +58,16 @@ export function SidebarInlineProjects({
         <div className="flex items-center gap-1">
           <button
             type="button"
+            onClick={onOpenPlans}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-info-foreground transition-colors hover:bg-sidebar-row-hover"
+          >
+            <ListChecksIcon className="size-3.5 shrink-0" />
+            <span>
+              <T>Plans</T>
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={onOpenNotes}
             className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-amber-300 transition-colors hover:bg-sidebar-row-hover hover:text-amber-200"
           >
@@ -59,13 +78,12 @@ export function SidebarInlineProjects({
           </button>
           <button
             type="button"
+            title={gt`Add project`}
+            aria-label={gt`Add project`}
             onClick={onOpenAddProject}
             className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover"
           >
             <FolderPlusIcon className="size-3.5 shrink-0" />
-            <span>
-              <T>Add project</T>
-            </span>
           </button>
         </div>
       </div>

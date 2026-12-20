@@ -75,6 +75,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ThreadPlansMenu } from "../plans/ThreadPlans";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -563,6 +564,13 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {isServerThread ? (
+        <ThreadPlansMenu
+          environmentId={activeThreadEnvironmentId}
+          threadId={activeThreadId}
+          title={activeThreadTitle}
+        />
+      ) : null}
       {!isSplitPane && splitPanes.length > 0 ? (
         <SharedTooltipTrigger
           render={

@@ -1574,6 +1574,75 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "plan-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Read shared plans ${{ count }} time`,
+                other: part`Read shared plans ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to read shared plans ${{ count }} time`,
+                other: part`Tried to read shared plans ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "plan-claim": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Claimed plan steps ${{ count }} time`,
+                other: part`Claimed plan steps ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to claim plan steps ${{ count }} time`,
+                other: part`Tried to claim plan steps ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "plan-update": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated shared plans ${{ count }} time`,
+                other: part`Updated shared plans ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update shared plans ${{ count }} time`,
+                other: part`Tried to update shared plans ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "theme-read": {
       const count = selected.length;
       label = done

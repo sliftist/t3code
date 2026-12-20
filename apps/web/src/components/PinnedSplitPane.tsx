@@ -5,8 +5,9 @@ import { T, useGT, useMessages } from "gt-react";
 import { PinOffIcon } from "lucide-react";
 
 import { ComposerHandleContext } from "../composerHandleContext";
-import { isNoteThreadRef, unpinSplitThread } from "../splitPaneStore";
+import { isNoteThreadRef, isPlanThreadRef, unpinSplitThread } from "../splitPaneStore";
 import { NoteThreadPane } from "./NoteThreadPane";
+import { PlanPane } from "./plans/PlanPane";
 import { useQuietThreadShell } from "../state/entities";
 import { environmentUnreachableAtom } from "../state/presentation";
 import { useEnvironmentShellStatus } from "../state/shell";
@@ -24,6 +25,9 @@ import { Spinner } from "./ui/spinner";
 export function PinnedSplitPane({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   if (isNoteThreadRef(threadRef)) {
     return <NoteThreadPane noteId={threadRef.threadId} isSplitPane />;
+  }
+  if (isPlanThreadRef(threadRef)) {
+    return <PlanPane planId={threadRef.threadId} isSplitPane />;
   }
   return <PinnedServerThreadPane threadRef={threadRef} />;
 }

@@ -19,6 +19,26 @@ export function makeNoteThreadRef(noteId: string): ScopedThreadRef {
   };
 }
 
+const PLAN_PANE_ENV_ID = "plan" as EnvironmentId;
+/** The pane id of the list of all plans. */
+export const PLAN_LIST_PANE_ID = "list";
+
+export function isPlanThreadRef(ref: ScopedThreadRef | null | undefined): boolean {
+  return ref?.environmentId === PLAN_PANE_ENV_ID;
+}
+
+export function makePlanThreadRef(planId: string): ScopedThreadRef {
+  return { environmentId: PLAN_PANE_ENV_ID, threadId: planId as ThreadId };
+}
+
+/** Shows a plan beside the threads, in the plan pane already open if there is one. */
+export function openPlanPane(planId: string): void {
+  const ref = makePlanThreadRef(planId);
+  const open = state.panes.find((entry) => isPlanThreadRef(entry.threadRef));
+  if (open === undefined) pinSplitThread(ref);
+  else if (!isSplitThreadPinned(ref)) replaceSplitThread(open.threadRef, ref);
+}
+
 export type SplitPaneRows = 1 | 2 | 3;
 
 export interface SplitPaneEntry {
