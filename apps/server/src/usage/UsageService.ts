@@ -6,6 +6,7 @@ import {
   type ProviderInstanceConfig,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
+  type ServerProvider,
   type UsageAccessRequest,
   USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
@@ -59,6 +60,7 @@ import {
 } from "./usageAggregation.ts";
 import {
   createOverrideRateTable,
+  enrichProvidersWithPricing,
   isUnlistedModel,
   parseRateTable,
   type RateTable,
@@ -331,6 +333,9 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    readonly enrichProviderPricing: (
+      providers: ReadonlyArray<ServerProvider>,
+    ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -719,6 +724,21 @@ export const make = Effect.gen(function* () {
     Effect.map(pricing),
     Effect.withSpan("UsageService.refreshRates"),
   );
+
+  const enrichProviderPricing = Effect.fn("UsageService.enrichProviderPricing")(function* (
+    providers: ReadonlyArray<ServerProvider>,
+  ) {
+    yield* loadSavedRates;
+    if (rates.size === 0 && !backgroundRatesRefreshRunning) {
+      yield* ensureRates(false).pipe(Effect.ignoreCause, Effect.forkIn(serviceScope));
+    }
+    const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+    const overrides =
+      settings && Object.keys(settings.usagePriceOverrides).length > 0
+        ? createOverrideRateTable(settings.usagePriceOverrides)
+        : undefined;
+    return enrichProvidersWithPricing(providers, rates, overrides);
+  });
 
   const readSettings = settingsService.getSettings.pipe(
     Effect.catchCause(
@@ -2668,7 +2688,7 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  return { readSummary, refreshRates, enrichProviderPricing, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

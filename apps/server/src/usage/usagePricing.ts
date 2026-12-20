@@ -1,4 +1,7 @@
 import type {
+  ServerProvider,
+  ServerProviderModel,
+  ServerProviderModelPricing,
   UsageCategoryCost,
   UsageCostSource,
   UsageModelPriceOverride,
@@ -560,4 +563,105 @@ export function cacheSavingsUsd(
     recordCacheSavingsUsd(record, ratesAt(rate, record.speed, record.totals, record.modelCalls)) ??
     0
   );
+}
+
+function roundPerMillionUsd(costPerToken: number): number | null {
+  if (!Number.isFinite(costPerToken) || costPerToken < 0) return null;
+  const perMillion = costPerToken * 1_000_000;
+  if (!Number.isFinite(perMillion)) return null;
+  return Number(perMillion.toPrecision(10));
+}
+
+export function lookupModelPricing(
+  table: RateTable,
+  model: Pick<ServerProviderModel, "slug" | "subProvider" | "aliases">,
+  overrides?: RateTable,
+): ServerProviderModelPricing | undefined {
+  const candidates: string[] = [model.slug];
+  if (model.subProvider) {
+    candidates.push(`${model.subProvider}/${model.slug}`);
+  }
+  if (model.aliases) {
+    for (const alias of model.aliases) {
+      candidates.push(alias);
+    }
+  }
+  for (const candidate of candidates) {
+    const rate = overrides?.get(candidate.trim()) ?? lookupRate(table, candidate);
+    if (rate === null || rate === undefined) continue;
+    const inputPerMillionUsd = roundPerMillionUsd(rate.inputCostPerToken);
+    const outputPerMillionUsd = roundPerMillionUsd(rate.outputCostPerToken);
+    if (inputPerMillionUsd !== null && outputPerMillionUsd !== null) {
+      return { inputPerMillionUsd, outputPerMillionUsd };
+    }
+  }
+  return undefined;
+}
+
+function sameModelPricing(
+  a: ServerProviderModelPricing | undefined,
+  b: ServerProviderModelPricing | undefined,
+): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  return (
+    a.inputPerMillionUsd === b.inputPerMillionUsd && a.outputPerMillionUsd === b.outputPerMillionUsd
+  );
+}
+
+function enrichModelsWithPricing(
+  models: ReadonlyArray<ServerProviderModel>,
+  table: RateTable,
+  overrides?: RateTable,
+): ReadonlyArray<ServerProviderModel> {
+  let changed = false;
+  const enriched = models.map((model) => {
+    const pricing = lookupModelPricing(table, model, overrides);
+    if (sameModelPricing(model.pricing, pricing)) return model;
+    changed = true;
+    if (pricing === undefined) {
+      const { pricing: _removed, ...rest } = model;
+      return rest;
+    }
+    return { ...model, pricing };
+  });
+  return changed ? enriched : models;
+}
+
+export function enrichProvidersWithPricing(
+  providers: ReadonlyArray<ServerProvider>,
+  table: RateTable,
+  overrides?: RateTable,
+): ReadonlyArray<ServerProvider> {
+  if (table.size === 0 && (overrides === undefined || overrides.size === 0)) {
+    return providers;
+  }
+  let changed = false;
+  const enriched = providers.map((provider) => {
+    const models = enrichModelsWithPricing(provider.models, table, overrides);
+    let workspaceSnapshots = provider.workspaceSnapshots;
+    let snapshotsChanged = false;
+    if (workspaceSnapshots !== undefined && workspaceSnapshots.length > 0) {
+      const nextSnapshots = workspaceSnapshots.map((snapshot) => {
+        if (snapshot.models === undefined) return snapshot;
+        const snapshotModels = enrichModelsWithPricing(snapshot.models, table, overrides);
+        if (snapshotModels === snapshot.models) return snapshot;
+        snapshotsChanged = true;
+        return { ...snapshot, models: snapshotModels };
+      });
+      if (snapshotsChanged) {
+        workspaceSnapshots = nextSnapshots;
+      }
+    }
+    if (models === provider.models && !snapshotsChanged) {
+      return provider;
+    }
+    changed = true;
+    return {
+      ...provider,
+      models,
+      ...(workspaceSnapshots !== undefined ? { workspaceSnapshots } : {}),
+    };
+  });
+  return changed ? enriched : providers;
 }

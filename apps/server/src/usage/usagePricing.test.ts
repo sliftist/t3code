@@ -3,12 +3,15 @@ import type { UsageSpeed } from "@t3tools/provider-core/server/usage";
 import {
   cacheSavingsUsd,
   createOverrideRateTable,
+  enrichProvidersWithPricing,
+  lookupModelPricing,
   lookupRate,
   parseRateTable,
   priceUsageWithCacheSavings,
   priceUsage,
   sameRateTable,
 } from "./usagePricing.ts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 
 const rate = (input: number, cacheRead?: number) => ({
   input_cost_per_token: input,
@@ -400,5 +403,79 @@ describe("usage pricing", () => {
         lookupRate(table, "minimax/MiniMax-M3.1-Flash"),
       );
     }
+  });
+
+  it("looks up per-million model pricing with overrides and rounds float noise", () => {
+    const table = parseRateTable({
+      "claude-opus-5-5": { input_cost_per_token: 4e-6, output_cost_per_token: 20e-6 },
+      "claude-haiku-5-5": { input_cost_per_token: 0.1e-6, output_cost_per_token: 0.5e-6 },
+      "gemini/gemini-4-neon": { input_cost_per_token: 3e-6, output_cost_per_token: 15e-6 },
+    });
+    const overrides = createOverrideRateTable({
+      "claude-opus-5-5": {
+        inputCostPerMillionTokens: 6,
+        outputCostPerMillionTokens: 30,
+      },
+    });
+
+    expect(lookupModelPricing(table, { slug: "claude-opus-5-5" })).toEqual({
+      inputPerMillionUsd: 4,
+      outputPerMillionUsd: 20,
+    });
+    expect(lookupModelPricing(table, { slug: "claude-opus-5-5" }, overrides)).toEqual({
+      inputPerMillionUsd: 6,
+      outputPerMillionUsd: 30,
+    });
+    expect(lookupModelPricing(table, { slug: "claude-haiku-5-5" })).toEqual({
+      inputPerMillionUsd: 0.1,
+      outputPerMillionUsd: 0.5,
+    });
+    expect(lookupModelPricing(table, { slug: "gemini-4-neon" })).toEqual({
+      inputPerMillionUsd: 3,
+      outputPerMillionUsd: 15,
+    });
+    expect(lookupModelPricing(table, { slug: "unknown-model" })).toBeUndefined();
+  });
+
+  it("enriches provider models with pricing while preserving unchanged references", () => {
+    const table = parseRateTable({
+      "claude-opus-5-5": { input_cost_per_token: 4e-6, output_cost_per_token: 20e-6 },
+    });
+    const providers: ReadonlyArray<ServerProvider> = [
+      {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [
+          {
+            slug: "claude-opus-5-5",
+            name: "Claude Opus 5.5",
+            isCustom: false,
+            capabilities: {},
+          },
+          {
+            slug: "unlisted-model",
+            name: "Unlisted",
+            isCustom: false,
+            capabilities: {},
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+    ];
+
+    const enriched = enrichProvidersWithPricing(providers, table);
+    expect(enriched[0]?.models[0]?.pricing).toEqual({
+      inputPerMillionUsd: 4,
+      outputPerMillionUsd: 20,
+    });
+    expect(enriched[0]?.models[1]?.pricing).toBeUndefined();
+    expect(enrichProvidersWithPricing(enriched, table)).toBe(enriched);
   });
 });

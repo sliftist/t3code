@@ -13,6 +13,7 @@ import { getComposerProviderState } from "./components/chat/composerProviderStat
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
 import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "./providerInstances";
 import { resolveModelPickerSelectedModel } from "./components/chat/ModelPickerContent";
+import { formatCompactModelPricing } from "./components/chat/providerIconUtils";
 import { deriveProviderInstanceEntries } from "./providerInstances";
 import {
   getAppModelOptionsForInstance,
@@ -756,5 +757,26 @@ describe("composer fallback to another instance of the same driver", () => {
     expect(state.selectedModel).toBe("claude-opus-5-5");
     expect(traits.promptEffort).toBe("medium");
     expect(traits.modelOptionsForDispatch).toBeUndefined();
+  });
+});
+
+describe("formatCompactModelPricing", () => {
+  it("formats compact input/output USD per million tokens", () => {
+    expect(formatCompactModelPricing({ inputPerMillionUsd: 4, outputPerMillionUsd: 20 })).toBe(
+      "4/20",
+    );
+    expect(formatCompactModelPricing({ inputPerMillionUsd: 1.5, outputPerMillionUsd: 7.5 })).toBe(
+      "1.5/7.5",
+    );
+    expect(
+      formatCompactModelPricing({
+        inputPerMillionUsd: 0.09999999999999999,
+        outputPerMillionUsd: 0.5,
+      }),
+    ).toBe("0.1/0.5");
+    expect(formatCompactModelPricing({ inputPerMillionUsd: 0, outputPerMillionUsd: 0 })).toBe(
+      "0/0",
+    );
+    expect(formatCompactModelPricing(undefined)).toBeNull();
   });
 });

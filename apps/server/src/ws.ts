@@ -2270,6 +2270,12 @@ export const layerServerConfigWsRpc = (options: {
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const hostResources = yield* HostResources.HostResources;
+      const usageOption = yield* Effect.serviceOption(UsageService.UsageService);
+      const enrichProviderPricing = (providers: ReadonlyArray<ServerProvider>) =>
+        Option.match(usageOption, {
+          onNone: () => Effect.succeed(providers),
+          onSome: (usage) => usage.enrichProviderPricing(providers),
+        });
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
@@ -2328,13 +2334,15 @@ export const layerServerConfigWsRpc = (options: {
         const commandProviders = loadOptions.usageLimitsCommand
           ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
           : currentProviders;
-        const providers = loadOptions.workspaceSnapshotsOnDemand
-          ? withoutWorkspaceSnapshots(
-              commandProviders,
-              loadOptions.catalogsPerCwd,
-              loadOptions.catalogDigests,
-            )
-          : commandProviders;
+        const providers = yield* enrichProviderPricing(
+          loadOptions.workspaceSnapshotsOnDemand
+            ? withoutWorkspaceSnapshots(
+                commandProviders,
+                loadOptions.catalogsPerCwd,
+                loadOptions.catalogDigests,
+              )
+            : commandProviders,
+        );
         const settings = ServerSettings.redactServerSettingsForClient(
           currentSettings,
           settingsClient,
@@ -2575,37 +2583,49 @@ export const layerServerConfigWsRpc = (options: {
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
               return { providers: [] };
             }
-            if (input.workspaceSnapshotsOnDemand !== true) return { providers };
+            if (input.workspaceSnapshotsOnDemand !== true) {
+              return { providers: yield* enrichProviderPricing(providers) };
+            }
             const commandProviders =
               input.usageLimitsCommand === true
                 ? withUsageLimitsCommands(providers, yield* usageLimitSources.current)
                 : providers;
             if (instanceId === undefined || cwd === undefined) {
-              return { providers: withoutWorkspaceSnapshots(commandProviders) };
+              return {
+                providers: yield* enrichProviderPricing(
+                  withoutWorkspaceSnapshots(commandProviders),
+                ),
+              };
             }
             const catalogOnDemand =
               input.providerCatalogsOnDemand === true &&
               (yield* providerInstances.getInstance(instanceId))?.snapshotForCwd !== undefined;
             return {
-              providers: commandProviders
-                .filter((provider) => provider.instanceId === instanceId)
-                .map((provider) => {
-                  const catalog =
-                    catalogOnDemand && input.machineCatalog === true
-                      ? machineCatalogNames(provider)
-                      : undefined;
-                  return {
-                    ...provider,
-                    // Callers read only the cwd snapshot; the config stream carries the rest.
-                    models: [],
-                    slashCommands: catalog?.slashCommands ?? [],
-                    skills: catalog?.skills ?? [],
-                    ...(catalog === undefined
-                      ? {}
-                      : { catalogDigest: machineCatalogDigest(provider) }),
-                    workspaceSnapshots: workspaceSnapshotOrCatalog(provider, cwd, catalogOnDemand),
-                  };
-                }),
+              providers: yield* enrichProviderPricing(
+                commandProviders
+                  .filter((provider) => provider.instanceId === instanceId)
+                  .map((provider) => {
+                    const catalog =
+                      catalogOnDemand && input.machineCatalog === true
+                        ? machineCatalogNames(provider)
+                        : undefined;
+                    return {
+                      ...provider,
+                      // Callers read only the cwd snapshot; the config stream carries the rest.
+                      models: [],
+                      slashCommands: catalog?.slashCommands ?? [],
+                      skills: catalog?.skills ?? [],
+                      ...(catalog === undefined
+                        ? {}
+                        : { catalogDigest: machineCatalogDigest(provider) }),
+                      workspaceSnapshots: workspaceSnapshotOrCatalog(
+                        provider,
+                        cwd,
+                        catalogOnDemand,
+                      ),
+                    };
+                  }),
+              ),
             };
           }),
         [WS_METHODS.subscribeServerConfig]: (input) =>
@@ -2696,7 +2716,7 @@ export const layerServerConfigWsRpc = (options: {
                     : updates,
                 // Stripped before the de-dupe below, so snapshot-only changes send nothing.
                 Stream.mapEffect((commandProviders) =>
-                  workspaceSnapshotsOnDemand
+                  (workspaceSnapshotsOnDemand
                     ? currentCatalogsPerCwd.pipe(
                         Effect.map((catalogsPerCwd) =>
                           withoutWorkspaceSnapshots(
@@ -2706,7 +2726,8 @@ export const layerServerConfigWsRpc = (options: {
                           ),
                         ),
                       )
-                    : Effect.succeed(commandProviders),
+                    : Effect.succeed(commandProviders)
+                  ).pipe(Effect.flatMap(enrichProviderPricing)),
                 ),
                 // Compare initial paired values with the snapshot; blindly dropping them loses changes between snapshot and subscription.
                 (updates) => Stream.concat(rpcInitialItems([serverConfig.providers]), updates),

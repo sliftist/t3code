@@ -7,6 +7,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderModelPricing,
   type ServerSettings,
 } from "@t3tools/contracts";
 import {
@@ -68,6 +69,7 @@ export interface AppModelOption {
   subProvider?: string;
   aliases?: ReadonlyArray<string>;
   badge?: "new";
+  pricing?: ServerProviderModelPricing;
   isCustom: boolean;
   isDefault?: boolean;
   isLegacy?: boolean;
@@ -107,6 +109,7 @@ function toAppModelOption(
   if (model.subProvider) option.subProvider = model.subProvider;
   if (model.aliases) option.aliases = model.aliases;
   if (model.badge) option.badge = model.badge;
+  if (model.pricing) option.pricing = model.pricing;
   if (model.isDefault) option.isDefault = true;
   if (model.isLegacy) option.isLegacy = true;
   return option;

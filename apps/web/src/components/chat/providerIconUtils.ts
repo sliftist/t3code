@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind, ServerProviderModelPricing } from "@t3tools/contracts";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 
 export type ModelEsque = {
@@ -9,9 +9,30 @@ export type ModelEsque = {
   aliases?: ReadonlyArray<string> | undefined;
   isDefault?: boolean | undefined;
   badge?: "new" | undefined;
+  pricing?: ServerProviderModelPricing | undefined;
   isLegacy?: boolean | undefined;
   isUnavailable?: boolean | undefined;
 };
+
+function formatCompactUsdPerMillion(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return "";
+  if (value === 0) return "0";
+  const rounded = Number(value.toPrecision(4));
+  if (rounded >= 1) {
+    return Number(rounded.toFixed(2)).toString();
+  }
+  return Number(rounded.toFixed(4)).toString();
+}
+
+export function formatCompactModelPricing(
+  pricing: ServerProviderModelPricing | undefined,
+): string | null {
+  if (!pricing) return null;
+  const input = formatCompactUsdPerMillion(pricing.inputPerMillionUsd);
+  const output = formatCompactUsdPerMillion(pricing.outputPerMillionUsd);
+  if (!input || !output) return null;
+  return `${input}/${output}`;
+}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

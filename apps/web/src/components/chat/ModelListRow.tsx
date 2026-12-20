@@ -1,8 +1,12 @@
-import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+import {
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type ServerProviderModelPricing,
+} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
-import { getDisplayModelName } from "./providerIconUtils";
+import { formatCompactModelPricing, getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
@@ -31,12 +35,14 @@ export const ModelListRow = memo(function ModelListRow(props: {
   showInstanceBadge: boolean;
   providerBadgeText?: string | undefined;
   showNewBadge?: boolean;
+  pricing?: ServerProviderModelPricing | undefined;
   unavailable?: boolean;
   jumpLabel?: string | null;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
+  const compactPrice = formatCompactModelPricing(props.pricing);
   const model = {
     slug: props.slug,
     name: props.name,
@@ -105,6 +111,17 @@ export const ModelListRow = memo(function ModelListRow(props: {
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {compactPrice ? (
+          <SharedTooltipTrigger
+            render={
+              <span className="shrink-0 text-xs tabular-nums text-muted-foreground/70">
+                {compactPrice}
+              </span>
+            }
+            label={`$${compactPrice} / 1M`}
+            align="center"
+          />
+        ) : null}
         <SharedTooltipTrigger
           render={
             <Button
