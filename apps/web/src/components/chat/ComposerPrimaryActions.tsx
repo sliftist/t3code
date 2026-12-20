@@ -288,17 +288,26 @@ export function CollapsedComposerStopAction({
     onInterrupt,
     stopRef,
   });
+  const elapsedLabel = useElapsedLabel(activeWorkStartedAt);
   const guardLandedClick: MouseEventHandler = (event) => {
     if (stopPhase === "landed") event.stopPropagation();
   };
-  if (
-    !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
-    hasSendableContent ||
-    isEditingQueuedMessage
-  ) {
+  const showStop = canInterrupt || stopPhase === "pending" || stopPhase === "timedOut";
+  if (hasSendableContent || isEditingQueuedMessage || (!showStop && elapsedLabel === null)) {
     return (
       <span className="contents" onClickCapture={guardLandedClick}>
         {children}
+      </span>
+    );
+  }
+  if (!showStop && elapsedLabel !== null) {
+    return (
+      <span
+        data-chat-composer-transition-actions="true"
+        data-chat-composer-collapsed-controls="true"
+        className="flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full bg-foreground/12 px-2 text-2xs font-semibold tabular-nums leading-none text-muted-foreground"
+      >
+        {elapsedLabel}
       </span>
     );
   }
@@ -364,6 +373,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     onInterrupt,
     stopRef,
   });
+  const elapsedLabel = useElapsedLabel(activeWorkStartedAt);
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
     : undefined;
@@ -559,11 +569,25 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : submitLabel);
 
   const isBusyOrHeld = isSendBusy || isSendHeld;
+  const showElapsedOnSend =
+    elapsedLabel !== null &&
+    !hasSendableContent &&
+    !showResume &&
+    !isEditingQueuedMessage &&
+    !isBusyOrHeld;
+  const showElapsedPill =
+    elapsedLabel !== null &&
+    !showElapsedOnSend &&
+    stopPhase !== "pending" &&
+    stopPhase !== "timedOut";
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
       className={cn(
-        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+        "relative isolate flex items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 [&_svg]:pointer-events-none",
+        showElapsedOnSend
+          ? "h-9 min-w-9 px-2 text-2xs font-semibold tabular-nums leading-none sm:h-8 sm:min-w-8"
+          : "h-9 w-9 sm:h-8 sm:w-8",
         stageBackdropVariant
           ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
           : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
@@ -596,7 +620,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           <StageBackdropButtonArt variant={stageBackdropVariant} />
         </span>
       ) : null}
-      {isBusyOrHeld ? (
+      {showElapsedOnSend ? (
+        <span aria-hidden="true">{elapsedLabel}</span>
+      ) : isBusyOrHeld ? (
         <Spinner size="sm" aria-hidden="true" />
       ) : showResume ? (
         <PlayIcon className="size-4 fill-current" aria-hidden="true" />
@@ -620,6 +646,15 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     </button>
   );
 
+  const elapsedPill = showElapsedPill ? (
+    <span
+      aria-hidden="true"
+      className="inline-flex h-8 shrink-0 items-center rounded-full bg-foreground/10 px-2 text-2xs font-semibold tabular-nums leading-none text-muted-foreground sm:h-7"
+    >
+      {elapsedLabel}
+    </span>
+  ) : null;
+
   const submit = (
     <Tooltip key="submit">
       <TooltipTrigger render={<span className="inline-flex" />}>{sendButton}</TooltipTrigger>
@@ -630,6 +665,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     return withStopButton(
       <>
         {children}
+        {elapsedPill}
         {submit}
       </>,
     );
@@ -671,6 +707,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <span className="text-muted-foreground">{compactTokens}</span>
       </SharedTooltipTrigger>
       {children}
+      {elapsedPill}
       {submit}
     </div>,
   );
