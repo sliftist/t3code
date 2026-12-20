@@ -1,25 +1,22 @@
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { MicIcon, MicOffIcon, SlidersHorizontalIcon } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { MicIcon, MicOffIcon, SettingsIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
+import { setMainPaneCollapsed } from "../../splitPaneStore";
 import {
-  changeVoiceModeSettings,
   isOn,
-  resetVoiceModeSettings,
   toggleVoiceMode,
-  useVoiceLevel,
   useVoiceMode,
   useVoiceTargetSelected,
   type VoiceModePhase,
-  type VoiceModeSettings,
 } from "../../speech/voiceMode/voiceMode";
 import { Button } from "../ui/button";
 import { Dialog, DialogHeader, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
-import { Switch } from "../ui/switch";
 
 /** Seconds since `since`, counting while `running`. */
 function useSecondsSince(since: number, running: boolean): number {
@@ -99,7 +96,7 @@ export function VoiceModeBar() {
           <span className="wrap-anywhere text-sm opacity-80">{detail}</span>
         </span>
       </button>
-      <VoiceModeSettingsButton className="w-16 rounded-2xl" side="top" />
+      <SystemSettingsButton className="w-16 rounded-2xl" />
     </div>
   );
 }
@@ -125,205 +122,35 @@ export function VoiceModeStrip() {
           <span className="truncate text-xs opacity-80">{detail}</span>
         </span>
       </button>
-      <VoiceModeSettingsButton className="h-14 w-full rounded-xl" side="right" />
+      <SystemSettingsButton className="h-14 w-full rounded-xl" />
     </div>
   );
 }
 
-function VoiceModeSettingsButton({
-  className,
-  side,
-}: {
-  readonly className: string;
-  readonly side: "top" | "right";
-}) {
+function SystemSettingsButton({ className }: { readonly className: string }) {
   const gt = useGT();
+  const navigate = useNavigate();
   return (
-    <Popover>
-      <PopoverTrigger
-        aria-label={gt`Voice input settings`}
-        className={cn(
-          "grid shrink-0 cursor-pointer place-items-center border border-border bg-secondary/60 hover:bg-secondary",
-          className,
-        )}
-      >
-        <SlidersHorizontalIcon className="size-5" aria-hidden />
-      </PopoverTrigger>
-      <PopoverPopup side={side} align="end" width="lg" touchBackdrop>
-        <VoiceModeSettingsPanel />
-      </PopoverPopup>
-    </Popover>
-  );
-}
-
-type NumberSetting = {
-  [Key in keyof VoiceModeSettings]: VoiceModeSettings[Key] extends number ? Key : never;
-}[keyof VoiceModeSettings];
-
-const seconds = (value: number) => `${value.toFixed(1)} s`;
-// Loudness is heard by ratios, so the slider moves over its logarithm.
-const decibels = (value: number) => 20 * Math.log10(Math.max(value, 1e-5));
-const QUIETEST_DB = -70;
-const LOUDEST_DB = -10;
-
-function VoiceModeSettingsPanel() {
-  const gt = useGT();
-  const { settings, processor, lastReading, log, error } = useVoiceMode();
-  const slide = (setting: NumberSetting, value: number) =>
-    changeVoiceModeSettings({ [setting]: value });
-  return (
-    <div className="flex flex-col gap-4 text-sm">
-      <PopoverTitle>
-        <T>Voice input settings</T>
-      </PopoverTitle>
-      <Slider
-        label={gt`Microphone threshold`}
-        hint={gt`Anything quieter than this counts as silence. Set it just above the bar while you are not talking.`}
-        value={decibels(settings.silence)}
-        shown={`${Math.round(decibels(settings.silence))} dB`}
-        min={QUIETEST_DB}
-        max={LOUDEST_DB}
-        step={1}
-        onChange={(value) => slide("silence", 10 ** (value / 20))}
-      >
-        <LevelBar threshold={settings.silence} />
-      </Slider>
-      <Slider
-        label={gt`Read again every`}
-        hint={gt`Shorter shows words sooner and needs a faster device.`}
-        value={settings.interval}
-        shown={seconds(settings.interval)}
-        min={0.2}
-        max={3}
-        step={0.1}
-        onChange={(value) => slide("interval", value)}
-      />
-      <Slider
-        label={gt`Type a word after`}
-        hint={gt`Until then it is shown in grey and can still be corrected.`}
-        value={settings.stableAge}
-        shown={seconds(settings.stableAge)}
-        min={0.3}
-        max={5}
-        step={0.1}
-        onChange={(value) => slide("stableAge", value)}
-      />
-      <Slider
-        label={gt`Earlier sound kept`}
-        hint={gt`More helps the model understand. Less is faster.`}
-        value={settings.context}
-        shown={seconds(settings.context)}
-        min={0}
-        max={14}
-        step={0.5}
-        onChange={(value) => slide("context", value)}
-      />
-      <Slider
-        label={gt`Pause that ends a passage`}
-        hint={gt`After this much silence all words are typed.`}
-        value={settings.pause}
-        shown={seconds(settings.pause)}
-        min={0.3}
-        max={4}
-        step={0.1}
-        onChange={(value) => slide("pause", value)}
-      />
-      <label className="flex items-center justify-between gap-3">
-        <T>Turn up a quiet voice</T>
-        <Switch
-          checked={settings.autoGain}
-          onCheckedChange={(autoGain) => changeVoiceModeSettings({ autoGain })}
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          aria-label={gt`Settings`}
+          onClick={() => {
+            setMainPaneCollapsed(false);
+            void navigate({ to: "/settings" });
+          }}
+          className={cn(
+            "grid shrink-0 cursor-pointer place-items-center border border-border bg-secondary/60 text-foreground transition-colors hover:bg-secondary",
+            className,
+          )}
         />
-      </label>
-      <label className="flex items-center justify-between gap-3">
-        <T>Remove background noise</T>
-        <Switch
-          checked={settings.noiseSuppression}
-          onCheckedChange={(noiseSuppression) => changeVoiceModeSettings({ noiseSuppression })}
-        />
-      </label>
-      <div className="flex flex-col gap-1 text-xs text-muted-foreground tabular-nums">
-        {processor === null ? null : <span>{gt`Runs on this device: ${{ name: processor }}`}</span>}
-        {lastReading === null ? null : (
-          <span>
-            {gt`Last reading: ${{ sound: lastReading.soundSeconds.toFixed(1) }} s of sound in ${{ time: (lastReading.milliseconds / 1_000).toFixed(2) }} s`}
-          </span>
-        )}
-        {error === null ? null : <span className="wrap-anywhere text-destructive">{error}</span>}
-      </div>
-      {log.length === 0 ? null : (
-        <details className="text-xs">
-          <summary className="min-h-6 cursor-pointer">
-            <T>Log</T>
-          </summary>
-          <pre className="max-h-48 overflow-auto wrap-anywhere whitespace-pre-wrap select-text">
-            {log.join("\n")}
-          </pre>
-        </details>
-      )}
-      <Button type="button" size="sm" variant="outline" onClick={resetVoiceModeSettings}>
-        <T>Reset to defaults</T>
-      </Button>
-    </div>
-  );
-}
-
-function Slider({
-  label,
-  hint,
-  shown,
-  value,
-  min,
-  max,
-  step,
-  onChange,
-  children,
-}: {
-  readonly label: string;
-  readonly hint: string;
-  readonly shown: string;
-  readonly value: number;
-  readonly min: number;
-  readonly max: number;
-  readonly step: number;
-  readonly onChange: (value: number) => void;
-  readonly children?: ReactNode;
-}) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="flex justify-between gap-3 font-medium">
-        {label}
-        <span className="tabular-nums">{shown}</span>
-      </span>
-      {children}
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(event) => onChange(Number(event.currentTarget.value))}
-        className="h-7 w-full cursor-pointer accent-primary"
-      />
-      <span className="text-xs text-muted-foreground">{hint}</span>
-    </label>
-  );
-}
-
-/** The microphone now, on the same scale as the slider under it. */
-function LevelBar({ threshold }: { readonly threshold: number }) {
-  const level = useVoiceLevel();
-  const share = (decibels(level) - QUIETEST_DB) / (LOUDEST_DB - QUIETEST_DB);
-  return (
-    <span className="block h-2 overflow-hidden rounded-full bg-secondary" aria-hidden>
-      <span
-        className={cn(
-          "block h-full rounded-full",
-          level >= threshold ? "bg-success" : "bg-muted-foreground/50",
-        )}
-        style={{ width: `${Math.min(1, Math.max(0, share)) * 100}%` }}
-      />
-    </span>
+      }
+      label={gt`Settings`}
+      side="right"
+    >
+      <SettingsIcon className="size-5" aria-hidden />
+    </SharedTooltipTrigger>
   );
 }
 
