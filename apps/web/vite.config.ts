@@ -464,6 +464,8 @@ export default defineConfig(({ command, mode }) => {
         "monaco-editor/editor",
         "monaco-editor/features/register.all",
         "monaco-editor/languages/definitions/markdown/markdown",
+        // Found only when voice input starts, which would reload the page under it.
+        "onnxruntime-web/webgpu",
         "react-dom/client",
       ],
     },

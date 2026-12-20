@@ -93,6 +93,7 @@ import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
+import { VoiceModeBar, VoiceTargetFrame } from "./chat/VoiceModeControls";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
@@ -175,6 +176,7 @@ import {
   type SetStateAction,
   use,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -619,6 +621,7 @@ const selectShellWorktreePath = (shell: EnvironmentThreadShell | null) =>
 
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
+  const voiceTargetId = useId();
   const messages = useMessages();
   const {
     environmentId,
@@ -4532,6 +4535,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onMultipleModelSelectionsChange={setMultipleModelSelectionsStable}
                                 composerRef={composerRef}
                                 composerDraftTarget={composerDraftTarget}
+                                voiceTargetId={voiceTargetId}
                                 composerInlineStats={
                                   <ComposerInlineStats
                                     environmentId={environmentId}
@@ -4785,6 +4789,7 @@ export default function ChatView(props: ChatViewProps) {
                           </div>
                         </div>
                       </ComposerSurface.Shell>
+                      {splitPane || embedded || poppedOut ? null : <VoiceModeBar />}
                       {isDraftHeroState && composerBannerItems.length > 0 ? (
                         // Out of flow, like the headline, so a notice never moves the centered composer.
                         // Short windows keep the notice in flow so it can use the space above.
@@ -5035,6 +5040,7 @@ export default function ChatView(props: ChatViewProps) {
         threadKey={routeThreadKey}
         onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
       />
+      <VoiceTargetFrame target={voiceTargetId} />
     </div>
   );
   return (

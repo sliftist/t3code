@@ -7,6 +7,7 @@ import { MainPaneControl } from "../components/MainPaneControl";
 import { PinnedSplitPane } from "../components/PinnedSplitPane";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
+import { VoiceModeInsecureDialog, VoiceModeStrip } from "../components/chat/VoiceModeControls";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarInset } from "../components/ui/sidebar";
@@ -100,7 +101,7 @@ function ChatRouteLayout() {
           {mainPane}
         </div>
         {hideMainPane ? (
-          <div className="flex h-full w-8 shrink-0 flex-col items-center gap-2 border-r border-border bg-background pt-2 max-md:pt-[var(--workspace-topbar-height)] [[data-sidebar-state=collapsed]_&]:pt-[var(--workspace-topbar-height)]">
+          <div className="flex h-full w-14 shrink-0 flex-col items-center gap-2 border-r border-border bg-background pt-2 max-md:pt-[var(--workspace-topbar-height)] [[data-sidebar-state=collapsed]_&]:pt-[var(--workspace-topbar-height)]">
             <MainPaneControl />
             <SharedTooltipTrigger
               render={
@@ -142,6 +143,7 @@ function ChatRouteLayout() {
                 );
               })}
             </div>
+            <VoiceModeStrip />
           </div>
         ) : null}
         {showSplitPanes
@@ -163,7 +165,7 @@ function ChatRouteLayout() {
                       hideMainPane &&
                         columnIndex === 0 &&
                         rowIndex === 0 &&
-                        "[[data-sidebar-state=collapsed]_&]:[--workspace-gutter-start:calc(var(--workspace-titlebar-content-left)-2rem)]",
+                        "[[data-sidebar-state=collapsed]_&]:[--workspace-gutter-start:calc(var(--workspace-titlebar-content-left)-3.5rem)]",
                     )}
                   >
                     <PinnedSplitPane threadRef={entry.threadRef} />
@@ -175,6 +177,7 @@ function ChatRouteLayout() {
       </div>
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
+      <VoiceModeInsecureDialog />
     </>
   );
 }

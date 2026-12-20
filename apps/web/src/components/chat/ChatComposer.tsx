@@ -4,6 +4,13 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { readVoiceRecording, saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { VoiceInputSetup } from "./VoiceInputSetup";
+import { VoiceHeldText } from "./VoiceModeControls";
+import {
+  registerVoiceTarget,
+  settleVoiceTarget,
+  toggleVoiceTarget,
+  useVoiceModeOn,
+} from "../../speech/voiceMode/voiceMode";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
@@ -495,6 +502,8 @@ export interface ChatComposerHandle {
 
 export interface ChatComposerProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
+  /** This composer's own name for voice input, which can be pointed at it. */
+  voiceTargetId: string;
   /** Compact context & weekly usage stats shown between the attach button and model picker. */
   composerInlineStats?: import("react").ReactNode;
   environmentId: EnvironmentId;
@@ -730,6 +739,7 @@ function createComposerCitationVoiceDraft(input: {
 
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
+  const voiceModeOn = useVoiceModeOn();
   const m = useMessages();
   const {
     composerDraftTarget,
@@ -2919,6 +2929,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly ctrlEnter?: boolean;
     },
   ) => {
+    settleVoiceTarget(props.voiceTargetId);
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -3608,6 +3619,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   };
   const insertComposerTextStable = useStableCallback(insertComposerText);
+  const { voiceTargetId } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- offers the composer to voice input, which types from outside React
+  useEffect(() => {
+    if (hiddenThread) return;
+    return registerVoiceTarget(voiceTargetId, (text) =>
+      insertComposerTextStable(text, "end", { ensureLeadingBoundary: true, focus: false }),
+    );
+  }, [hiddenThread, insertComposerTextStable, voiceTargetId]);
 
   const insertAttachmentReferences = (
     references: ReadonlyArray<ComposerContextReference>,
@@ -5017,7 +5036,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     prompt.trim() ? "text-foreground" : "text-placeholder",
                   )}
                   onPointerDown={(event) => event.preventDefault()}
-                  onClick={expandMobileComposerStable}
+                  onClick={
+                    voiceModeOn
+                      ? () => toggleVoiceTarget(props.voiceTargetId)
+                      : expandMobileComposerStable
+                  }
                   aria-label={gt`Expand composer`}
                 >
                   {prompt.trim() ? (
@@ -5105,7 +5128,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 "relative px-4 pb-2",
                 "pt-3.5 sm:pt-4",
                 isComposerCollapsedMobile && "hidden",
+                voiceModeOn && "min-h-20 cursor-pointer",
               )}
+              onClick={(event) => {
+                // In voice mode the whole input is one large button; what is on it still works.
+                if (!voiceModeOn || !(event.target instanceof Element)) return;
+                if (event.target.closest("button, a, input") !== null) return;
+                toggleVoiceTarget(props.voiceTargetId);
+              }}
             >
               {isStashMenuOpen && !composerMenuOpen && (
                 <ComposerCommandMenuLayer anchor={composerMenuAnchor} canOverflowTop>
@@ -5284,11 +5314,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       projectSelectionRequired ||
                       isChoiceOnlyPendingQuestion ||
                       activePendingIsResponding ||
-                      speechInput.freezesEditor
+                      speechInput.freezesEditor ||
+                      // Read-only, so that touching it brings up no keyboard.
+                      voiceModeOn
                     }
                     workspaceUnavailable={isChoiceOnlyPendingQuestion}
                   />
                 </ComposerContextActionsContext>
+                <VoiceHeldText target={props.voiceTargetId} />
                 {showMobilePendingAnswerActions ? (
                   <div
                     data-chat-composer-mobile-pending-actions="true"
