@@ -31,11 +31,23 @@ import {
   formatCompactUsd,
   resolveWeeklyWindowStartMs,
   summarizeProviderUsageBuckets,
+  type ThreadSessionWindowInput,
   type ThreadWeeklyWindowInput,
   usageProviderKindForDriver,
 } from "./threadUsageStats";
 
 const USAGE_SUMMARY_STALE_MS = 5 * 60_000;
+
+function isThirdPartyAntigravityModel(model: string | null): boolean {
+  if (!model) return false;
+  return /claude|opus|sonnet|haiku|fable|gpt|codex|\bo[134]\b/i.test(model);
+}
+
+function isThirdPartyAntigravityWindow(
+  window: ServerProviderUsageWindow | LimitPoolWindow,
+): boolean {
+  return window.id.startsWith("3p-") || /claude|gpt/i.test(window.label);
+}
 
 function formatLocalDay(epochMs: number): UsageDay {
   const date = new Date(epochMs);
@@ -82,6 +94,23 @@ function resolveWeeklyWindowInput(
   };
 }
 
+function resolveSessionWindowInput(
+  window: ServerProviderUsageWindow | LimitPoolWindow,
+  now: number,
+): ThreadSessionWindowInput {
+  if ("members" in window) {
+    const next = nextPoolReset(window, now);
+    return {
+      resetsAt: next?.member.window.resetsAt ?? null,
+      windowDurationMins: next?.member.window.windowDurationMins ?? 300,
+    };
+  }
+  return {
+    resetsAt: window.resetsAt ?? null,
+    windowDurationMins: window.windowDurationMins ?? 300,
+  };
+}
+
 export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
   environmentId,
   cwd,
@@ -118,22 +147,42 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
     ...quotas.map((quota) => quota.window),
   ];
 
+  const isAntigravity = provider?.driver === "antigravity";
+  const wantThirdParty = isAntigravity && isThirdPartyAntigravityModel(model);
+  const matchingWindows = isAntigravity
+    ? allWindows.filter((window) =>
+        wantThirdParty
+          ? isThirdPartyAntigravityWindow(window)
+          : !isThirdPartyAntigravityWindow(window),
+      )
+    : allWindows;
+  const activeWindows = matchingWindows.length > 0 ? matchingWindows : allWindows;
+
+  const sessionLimitWindow = activeWindows.find((window) => window.kind === "session") ?? null;
   const weeklyLimitWindow =
-    allWindows.find(
+    activeWindows.find(
       (window) =>
         window.kind === "weekly" &&
         (provider?.driver !== "claudeAgent" || window.id === "seven_day"),
     ) ??
-    allWindows.find((window) => window.kind === "weekly") ??
+    activeWindows.find((window) => window.kind === "weekly") ??
     null;
 
   const weeklyWindowInput = weeklyLimitWindow
     ? resolveWeeklyWindowInput(weeklyLimitWindow, now)
     : null;
-  const weeklyStartMs = resolveWeeklyWindowStartMs(weeklyWindowInput, now);
+  const sessionWindowInput = sessionLimitWindow
+    ? resolveSessionWindowInput(sessionLimitWindow, now)
+    : null;
+  const { startMs: weeklyStartMs, hasCutoff: hasWeeklyCutoff } = resolveWeeklyWindowStartMs(
+    weeklyWindowInput,
+    now,
+  );
   const sinceDay = formatLocalDay(weeklyStartMs);
   const untilDay = formatLocalDay(now);
   const timeZone = localTimeZone();
+  // Pin to the exact weekly cutoff timestamp when known so turns before the reset are excluded.
+  const sinceTime = hasWeeklyCutoff ? new Date(weeklyStartMs).toISOString() : undefined;
 
   const summaryResult = useAtomValue(
     serverEnvironment.usageSummary({
@@ -142,6 +191,7 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
         sinceDay,
         untilDay,
         timeZone,
+        ...(sinceTime ? { sinceTime } : {}),
         provisional: true,
         maxStaleMs: USAGE_SUMMARY_STALE_MS,
       },
@@ -157,48 +207,38 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
     providerTurns,
     now,
     weeklyWindow: weeklyWindowInput,
+    sessionWindow: sessionWindowInput,
     modelPricingBySlug,
     providerWeeklySummary,
   });
 
   if (!stats.hasActivity) return null;
 
-  const tone =
-    stats.weeklyBarPercent >= 50 ? "error" : stats.weeklyBarPercent >= 25 ? "warning" : "normal";
-
-  const weeklyFillClass =
-    tone === "error"
-      ? "bg-error/18 border-error/45"
-      : tone === "warning"
-        ? "bg-warning/16 border-warning/40"
-        : "bg-primary/12 border-primary/30";
-  const dailyFillClass =
-    tone === "error" ? "bg-error/60" : tone === "warning" ? "bg-warning/55" : "bg-primary/45";
-
   const weeklyWeightedText = formatContextWindowTokens(
     Math.round(stats.weekly.weightedTokens),
     locale,
   );
-  const dailyWeightedText = formatContextWindowTokens(
-    Math.round(stats.daily.weightedTokens),
+  const recentWeightedText = formatContextWindowTokens(
+    Math.round(stats.recent.weightedTokens),
     locale,
   );
+  const recentLabel = stats.recentPeriodKind === "session" ? "This 5h period" : "Today";
 
   const weeklyHeadline =
     stats.weeklyQuotaPercent !== null
-      ? `Weekly: ${formatCompactPercent(stats.weeklyQuotaPercent)} of weekly limit (${formatCompactUsd(stats.weekly.costUsd)} · ${weeklyWeightedText} wt)`
+      ? `This week: ${formatCompactPercent(stats.weeklyQuotaPercent)} of weekly limit (${formatCompactUsd(stats.weekly.costUsd)} · ${weeklyWeightedText} wt)`
       : stats.providerWeeklySharePercent !== null
-        ? `Weekly: ${formatCompactPercent(stats.providerWeeklySharePercent)} of provider usage (${formatCompactUsd(stats.weekly.costUsd)} · ${weeklyWeightedText} wt)`
-        : `Weekly: ~${formatCompactUsd(stats.weekly.costUsd)} est. (${weeklyWeightedText} wt · ${stats.weekly.turns} turns)`;
+        ? `This week: ${formatCompactPercent(stats.providerWeeklySharePercent)} of provider usage (${formatCompactUsd(stats.weekly.costUsd)} · ${weeklyWeightedText} wt)`
+        : `This week: ~${formatCompactUsd(stats.weekly.costUsd)} est. (${weeklyWeightedText} wt · ${stats.weekly.turns} turns)`;
 
-  const dailyHeadline =
-    stats.daily.turns === 0
-      ? "Last 24h: none"
-      : stats.dailyQuotaPercent !== null
-        ? `Last 24h: ${formatCompactPercent(stats.dailyQuotaPercent)} of weekly limit (${formatCompactUsd(stats.daily.costUsd)} · ${dailyWeightedText} wt)`
+  const recentHeadline =
+    stats.recent.turns === 0
+      ? `${recentLabel}: none`
+      : stats.recentQuotaPercent !== null
+        ? `${recentLabel}: ${formatCompactPercent(stats.recentQuotaPercent)} of weekly limit (${formatCompactUsd(stats.recent.costUsd)} · ${recentWeightedText} wt)`
         : stats.providerWeeklySharePercent !== null
-          ? `Last 24h: ${formatCompactPercent(stats.dailyBarPercent)} of provider usage (${formatCompactUsd(stats.daily.costUsd)} · ${dailyWeightedText} wt)`
-          : `Last 24h: ~${formatCompactUsd(stats.daily.costUsd)} est. (${dailyWeightedText} wt · ${stats.daily.turns} turns)`;
+          ? `${recentLabel}: ${formatCompactPercent(stats.recentBarPercent)} of provider usage (${formatCompactUsd(stats.recent.costUsd)} · ${recentWeightedText} wt)`
+          : `${recentLabel}: ~${formatCompactUsd(stats.recent.costUsd)} est. (${recentWeightedText} wt · ${stats.recent.turns} turns)`;
 
   const tokenBreakdown = [
     `${formatContextWindowTokens(stats.weekly.uncachedInputTokens, locale)} new`,
@@ -211,10 +251,10 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
 
   const basisNote =
     stats.basis === "quota_share"
-      ? "Full bar: weekly share of quota · Bottom bar: last 24h"
+      ? `Full bar: weekly period quota share · Bottom bar: ${recentLabel.toLowerCase()}`
       : stats.basis === "provider_share"
-        ? "Full bar: share of provider weekly usage · Bottom bar: last 24h"
-        : "Full bar: weekly weighted usage (~$200 scale) · Bottom bar: last 24h (cache 0.1x, out 5x)";
+        ? `Full bar: weekly period share · Bottom bar: ${recentLabel.toLowerCase()}`
+        : `Full bar: weekly period estimate (~$200 scale) · Bottom bar: ${recentLabel.toLowerCase()}`;
 
   return (
     <SharedTooltipTrigger
@@ -228,7 +268,7 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
       label={
         <div className="flex flex-col gap-0.5 text-2xs tabular-nums">
           <span className="font-medium text-foreground">{weeklyHeadline}</span>
-          <span className="text-foreground/85">{dailyHeadline}</span>
+          <span className="text-foreground/85">{recentHeadline}</span>
           <span className="text-muted-foreground">
             {gt`Tokens (week): ${{ breakdown: tokenBreakdown }}`}
           </span>
@@ -241,19 +281,15 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
     >
       <div
         className={cn(
-          "pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-300",
-          weeklyFillClass,
-          stats.weeklyBarPercent < 100 && "border-r",
+          "pointer-events-none absolute inset-y-0 left-0 bg-info/16 transition-[width] duration-300",
+          stats.weeklyBarPercent < 100 && "border-r border-info/40",
         )}
         style={{ width: `${stats.weeklyBarPercent}%` }}
       />
-      {stats.dailyBarPercent > 0 ? (
+      {stats.recentBarPercent > 0 ? (
         <div
-          className={cn(
-            "pointer-events-none absolute bottom-0 left-0 h-1.5 transition-[width] duration-300",
-            dailyFillClass,
-          )}
-          style={{ width: `${stats.dailyBarPercent}%` }}
+          className="pointer-events-none absolute bottom-0 left-0 h-1.5 bg-info/55 transition-[width] duration-300"
+          style={{ width: `${stats.recentBarPercent}%` }}
         />
       ) : null}
     </SharedTooltipTrigger>

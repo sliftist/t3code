@@ -8,7 +8,6 @@ import type {
 import * as DateTime from "effect/DateTime";
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const CACHE_READ_WEIGHT = 0.1;
 const CACHE_WRITE_WEIGHT = 1.25;
@@ -36,16 +35,19 @@ export type ThreadUsageBarBasis = "quota_share" | "provider_share" | "estimated_
 
 export interface ThreadTitleUsageStats {
   readonly weekly: ThreadUsageTotals;
-  readonly daily: ThreadUsageTotals;
+  readonly recent: ThreadUsageTotals;
   readonly weeklyBarPercent: number;
-  readonly dailyBarPercent: number;
+  readonly recentBarPercent: number;
   /** True weekly quota percentage when basis === "quota_share", else null. */
   readonly weeklyQuotaPercent: number | null;
-  readonly dailyQuotaPercent: number | null;
+  readonly recentQuotaPercent: number | null;
   /** Share of provider's total weekly usage when provider summary is available. */
   readonly providerWeeklySharePercent: number | null;
   readonly basis: ThreadUsageBarBasis;
   readonly weeklyStartMs: number;
+  readonly recentStartMs: number;
+  readonly recentPeriodKind: "session" | "today";
+  readonly hasWeeklyCutoff: boolean;
   readonly hasActivity: boolean;
 }
 
@@ -53,6 +55,11 @@ export interface ThreadWeeklyWindowInput {
   readonly resetsAt?: string | null | undefined;
   readonly windowDurationMins?: number | null | undefined;
   readonly usedPercent?: number | null | undefined;
+}
+
+export interface ThreadSessionWindowInput {
+  readonly resetsAt?: string | null | undefined;
+  readonly windowDurationMins?: number | null | undefined;
 }
 
 export interface ProviderWeeklySummaryInput {
@@ -118,7 +125,7 @@ function resolveModelPricing(
 export function resolveWeeklyWindowStartMs(
   weeklyWindow: ThreadWeeklyWindowInput | null | undefined,
   now: number,
-): number {
+): { readonly startMs: number; readonly hasCutoff: boolean } {
   if (weeklyWindow?.resetsAt) {
     const resetMs = Date.parse(weeklyWindow.resetsAt);
     if (Number.isFinite(resetMs) && resetMs > now) {
@@ -126,10 +133,36 @@ export function resolveWeeklyWindowStartMs(
         weeklyWindow.windowDurationMins != null && weeklyWindow.windowDurationMins > 0
           ? weeklyWindow.windowDurationMins
           : 10_080;
-      return resetMs - durationMins * 60_000;
+      return { startMs: resetMs - durationMins * 60_000, hasCutoff: true };
     }
   }
-  return now - WEEK_MS;
+  return { startMs: now - WEEK_MS, hasCutoff: false };
+}
+
+export function resolveRecentPeriodStartMs(input: {
+  readonly sessionWindow?: ThreadSessionWindowInput | null | undefined;
+  readonly weeklyStartMs: number;
+  readonly now: number;
+}): { readonly startMs: number; readonly kind: "session" | "today" } {
+  if (input.sessionWindow?.resetsAt) {
+    const resetMs = Date.parse(input.sessionWindow.resetsAt);
+    if (Number.isFinite(resetMs) && resetMs > input.now) {
+      const durationMins =
+        input.sessionWindow.windowDurationMins != null && input.sessionWindow.windowDurationMins > 0
+          ? input.sessionWindow.windowDurationMins
+          : 300;
+      return {
+        startMs: Math.max(input.weeklyStartMs, resetMs - durationMins * 60_000),
+        kind: "session",
+      };
+    }
+  }
+  const midnight = new Date(input.now);
+  midnight.setHours(0, 0, 0, 0);
+  return {
+    startMs: Math.max(input.weeklyStartMs, midnight.getTime()),
+    kind: "today",
+  };
 }
 
 export function usageProviderKindForDriver(driver: string | undefined): UsageProviderKind | null {
@@ -216,11 +249,19 @@ export function computeThreadTitleUsageStats(input: {
   readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly now: number;
   readonly weeklyWindow?: ThreadWeeklyWindowInput | null | undefined;
+  readonly sessionWindow?: ThreadSessionWindowInput | null | undefined;
   readonly modelPricingBySlug: ReadonlyMap<string, ServerProviderModelPricing>;
   readonly providerWeeklySummary?: ProviderWeeklySummaryInput | null | undefined;
 }): ThreadTitleUsageStats {
-  const weeklyStartMs = resolveWeeklyWindowStartMs(input.weeklyWindow, input.now);
-  const dailyStartMs = Math.max(weeklyStartMs, input.now - DAY_MS);
+  const { startMs: weeklyStartMs, hasCutoff: hasWeeklyCutoff } = resolveWeeklyWindowStartMs(
+    input.weeklyWindow,
+    input.now,
+  );
+  const { startMs: recentStartMs, kind: recentPeriodKind } = resolveRecentPeriodStartMs({
+    sessionWindow: input.sessionWindow,
+    weeklyStartMs,
+    now: input.now,
+  });
 
   let weeklyUncached = 0;
   let weeklyCached = 0;
@@ -230,13 +271,13 @@ export function computeThreadTitleUsageStats(input: {
   let weeklyCost = 0;
   let weeklyTurns = 0;
 
-  let dailyUncached = 0;
-  let dailyCached = 0;
-  let dailyCacheWrite = 0;
-  let dailyOutput = 0;
-  let dailyWeighted = 0;
-  let dailyCost = 0;
-  let dailyTurns = 0;
+  let recentUncached = 0;
+  let recentCached = 0;
+  let recentCacheWrite = 0;
+  let recentOutput = 0;
+  let recentWeighted = 0;
+  let recentCost = 0;
+  let recentTurns = 0;
 
   for (const turn of input.providerTurns) {
     const dt = turn.completedAt ?? turn.startedAt;
@@ -275,14 +316,14 @@ export function computeThreadTitleUsageStats(input: {
     weeklyCost += cost;
     weeklyTurns += 1;
 
-    if (ts >= dailyStartMs) {
-      dailyUncached += tokens.uncachedInputTokens;
-      dailyCached += tokens.cachedInputTokens;
-      dailyCacheWrite += tokens.cacheCreationTokens;
-      dailyOutput += tokens.outputTokens;
-      dailyWeighted += weighted;
-      dailyCost += cost;
-      dailyTurns += 1;
+    if (ts >= recentStartMs) {
+      recentUncached += tokens.uncachedInputTokens;
+      recentCached += tokens.cachedInputTokens;
+      recentCacheWrite += tokens.cacheCreationTokens;
+      recentOutput += tokens.outputTokens;
+      recentWeighted += weighted;
+      recentCost += cost;
+      recentTurns += 1;
     }
   }
 
@@ -299,31 +340,34 @@ export function computeThreadTitleUsageStats(input: {
           turns: weeklyTurns,
         };
 
-  const daily: ThreadUsageTotals =
-    dailyTurns === 0
+  const recent: ThreadUsageTotals =
+    recentTurns === 0
       ? emptyTotals()
       : {
-          uncachedInputTokens: dailyUncached,
-          cachedInputTokens: dailyCached,
-          cacheCreationTokens: dailyCacheWrite,
-          outputTokens: dailyOutput,
-          weightedTokens: dailyWeighted,
-          costUsd: dailyCost,
-          turns: dailyTurns,
+          uncachedInputTokens: recentUncached,
+          cachedInputTokens: recentCached,
+          cacheCreationTokens: recentCacheWrite,
+          outputTokens: recentOutput,
+          weightedTokens: recentWeighted,
+          costUsd: recentCost,
+          turns: recentTurns,
         };
 
   const hasActivity = weekly.weightedTokens > 0;
   if (!hasActivity) {
     return {
       weekly,
-      daily,
+      recent,
       weeklyBarPercent: 0,
-      dailyBarPercent: 0,
+      recentBarPercent: 0,
       weeklyQuotaPercent: null,
-      dailyQuotaPercent: null,
+      recentQuotaPercent: null,
       providerWeeklySharePercent: null,
       basis: "estimated_budget",
       weeklyStartMs,
+      recentStartMs,
+      recentPeriodKind,
+      hasWeeklyCutoff,
       hasActivity: false,
     };
   }
@@ -333,57 +377,60 @@ export function computeThreadTitleUsageStats(input: {
 
   let basis: ThreadUsageBarBasis = "estimated_budget";
   let rawWeeklyPercent: number;
-  let rawDailyPercent: number;
+  let rawRecentPercent: number;
   let weeklyQuotaPercent: number | null = null;
-  let dailyQuotaPercent: number | null = null;
+  let recentQuotaPercent: number | null = null;
   let providerWeeklySharePercent: number | null = null;
 
   if (summary !== null && (summary.costUsd > 0 || summary.weightedTokens > 0)) {
     const useCost = summary.costUsd > 0 && weekly.costUsd > 0;
     const threadWeeklyMetric = useCost ? weekly.costUsd : weekly.weightedTokens;
-    const threadDailyMetric = useCost ? daily.costUsd : daily.weightedTokens;
+    const threadRecentMetric = useCost ? recent.costUsd : recent.weightedTokens;
     const totalWeeklyMetric = Math.max(
       useCost ? summary.costUsd : summary.weightedTokens,
       threadWeeklyMetric,
     );
     const share = totalWeeklyMetric > 0 ? threadWeeklyMetric / totalWeeklyMetric : 0;
-    const dailyShare = totalWeeklyMetric > 0 ? threadDailyMetric / totalWeeklyMetric : 0;
+    const recentShare = totalWeeklyMetric > 0 ? threadRecentMetric / totalWeeklyMetric : 0;
     providerWeeklySharePercent = clampPercent(share * 100);
 
     if (weeklyUsedPercent !== null && weeklyUsedPercent > 0) {
       basis = "quota_share";
       rawWeeklyPercent = clampPercent(share * weeklyUsedPercent);
-      rawDailyPercent = clampPercent(Math.min(rawWeeklyPercent, dailyShare * weeklyUsedPercent));
+      rawRecentPercent = clampPercent(Math.min(rawWeeklyPercent, recentShare * weeklyUsedPercent));
       weeklyQuotaPercent = rawWeeklyPercent;
-      dailyQuotaPercent = rawDailyPercent;
+      recentQuotaPercent = rawRecentPercent;
     } else {
       basis = "provider_share";
       rawWeeklyPercent = clampPercent(share * 100);
-      rawDailyPercent = clampPercent(Math.min(rawWeeklyPercent, dailyShare * 100));
+      rawRecentPercent = clampPercent(Math.min(rawWeeklyPercent, recentShare * 100));
     }
   } else {
     basis = "estimated_budget";
     rawWeeklyPercent = clampPercent((weekly.costUsd / FALLBACK_WEEKLY_BUDGET_USD) * 100);
-    rawDailyPercent = clampPercent(
-      Math.min(rawWeeklyPercent, (daily.costUsd / FALLBACK_WEEKLY_BUDGET_USD) * 100),
+    rawRecentPercent = clampPercent(
+      Math.min(rawWeeklyPercent, (recent.costUsd / FALLBACK_WEEKLY_BUDGET_USD) * 100),
     );
   }
 
   // Keep tiny non-zero usage visible as a thin sliver so idle threads (0%) stay distinct.
   const weeklyBarPercent = Math.max(1, rawWeeklyPercent);
-  const dailyBarPercent =
-    daily.weightedTokens > 0 ? Math.min(weeklyBarPercent, Math.max(1, rawDailyPercent)) : 0;
+  const recentBarPercent =
+    recent.weightedTokens > 0 ? Math.min(weeklyBarPercent, Math.max(1, rawRecentPercent)) : 0;
 
   return {
     weekly,
-    daily,
+    recent,
     weeklyBarPercent,
-    dailyBarPercent,
+    recentBarPercent,
     weeklyQuotaPercent,
-    dailyQuotaPercent,
+    recentQuotaPercent,
     providerWeeklySharePercent,
     basis,
     weeklyStartMs,
+    recentStartMs,
+    recentPeriodKind,
+    hasWeeklyCutoff,
     hasActivity: true,
   };
 }
