@@ -175,6 +175,22 @@ const failStorage = (cause: unknown) =>
  * code and then the link's token travel to it, so plain http is accepted only
  * where the network already encrypts: this machine, or a Tailscale address.
  */
+const isPrivateLanHost = (hostname: string): boolean => {
+  const host = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/gu, "");
+  if (host.endsWith(".local")) return true;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/u.test(host)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/u.test(host)) return true;
+  const m172 = /^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/u.exec(host);
+  if (m172) {
+    const second = Number(m172[1]);
+    return second >= 16 && second <= 31;
+  }
+  return false;
+};
+
 const peerOrigin = (url: string) => {
   const parsed = URL.parse(url);
   if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
@@ -189,7 +205,8 @@ const peerOrigin = (url: string) => {
   if (
     parsed.protocol === "http:" &&
     !isLocalLoopbackHost(parsed.hostname) &&
-    !isTailnetHost(parsed.hostname)
+    !isTailnetHost(parsed.hostname) &&
+    !isPrivateLanHost(parsed.hostname)
   ) {
     return Effect.fail(
       new PeerLinkError({

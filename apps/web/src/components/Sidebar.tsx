@@ -272,6 +272,7 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { isMainPaneCollapsed, setMainPaneCollapsed } from "../splitPaneStore";
 import { SidebarInlineProjects } from "./sidebar/SidebarInlineProjects";
 import {
   composerDraftHasUserContent,
@@ -1673,6 +1674,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return router.navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
+      ...(isMainPaneCollapsed()
+        ? {
+            search: (prev) => ({ ...prev, main: undefined }),
+          }
+        : {}),
       ...(state ? { state } : {}),
     });
   };
@@ -3698,6 +3704,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     scopeGroups.length,
     projectGroups.length,
   );
+  const handleSelectProject = (project: SidebarProjectSnapshot) => {
+    setProjectScopeKeys([project.projectKey]);
+    const scopedProjectRef =
+      resolveScopedNewThreadProjectRef({
+        shiftKey: false,
+        scopedProjectGroups: [project],
+        viewed,
+      }) ?? scopeProjectRef(project.environmentId, project.id);
+    if (isMobile) setOpenMobile(false);
+    void handleNewThread(scopedProjectRef).then(() => {
+      if (isMainPaneCollapsed()) setMainPaneCollapsed(false);
+    });
+  };
+
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
@@ -3790,9 +3810,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               primaryEnvironmentId={primaryEnvironmentId}
               environmentMachineById={environmentMachineById}
               onSetProjectScopeKeys={setProjectScopeKeys}
+              onSelectProject={handleSelectProject}
               onToggleProjectScopeKey={toggleProjectScopeKey}
               onOpenProjectSettings={openProjectSettings}
               onOpenAddProject={openAddProjectCommandPalette}
+              onOpenNotes={() => {
+                if (isMobile) setOpenMobile(false);
+                void router.navigate({
+                  to: "/notes",
+                  ...(isMainPaneCollapsed()
+                    ? {
+                        search: (prev) => ({ ...prev, main: undefined }),
+                      }
+                    : {}),
+                });
+              }}
             />
           </SidebarGroup>
         }

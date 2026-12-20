@@ -38,6 +38,7 @@ interface BranchToolbarEnvironmentSelectorProps {
   availableEnvironments: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
   onAddToMachine?: (() => void) | undefined;
+  flashKey?: string | undefined;
 }
 
 // Action values cannot collide with server-minted environment IDs.
@@ -53,6 +54,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   availableEnvironments,
   onEnvironmentChange,
   onAddToMachine,
+  flashKey,
 }: BranchToolbarEnvironmentSelectorProps) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
@@ -83,11 +85,8 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   // Match the xs control's height and padding: the composer strip has no min-height,
   // and its glass seam assumes that height even when this label is the only control.
   if (envLocked || (onEnvironmentChange === undefined && onAddToMachine === undefined)) {
-    const lockedRow = (
-      <span
-        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
-        data-composer-context-control
-      >
+    const lockedContent = (
+      <>
         <EnvironmentMachineIcon
           kind={activeEnvironment?.machine ?? "server"}
           className="size-3 shrink-0"
@@ -97,6 +96,23 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
             {activeEnvironment?.label ?? gt`Run on`}
           </span>
         </ComposerContextLabel>
+      </>
+    );
+    const lockedRow = (
+      <span
+        className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
+        data-composer-context-control
+      >
+        {flashKey !== undefined ? (
+          <span
+            key={flashKey}
+            className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md px-1 -mx-1 animate-draft-machine-flash"
+          >
+            {lockedContent}
+          </span>
+        ) : (
+          lockedContent
+        )}
       </span>
     );
     return (
@@ -139,19 +155,42 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           </>
         }
       >
-        {autoEnvironmentLabel ? (
-          <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
-        ) : (
-          <EnvironmentMachineIcon
-            kind={activeEnvironment?.machine ?? "server"}
-            className="size-3 shrink-0"
-          />
-        )}
-        <ComposerContextLabel>
-          <span dir={triggerLabel ? textDirection(triggerLabel) : undefined}>
-            <SelectValue />
+        {flashKey !== undefined ? (
+          <span
+            key={flashKey}
+            className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md px-1 -mx-1 animate-draft-machine-flash"
+          >
+            {autoEnvironmentLabel ? (
+              <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
+            ) : (
+              <EnvironmentMachineIcon
+                kind={activeEnvironment?.machine ?? "server"}
+                className="size-3 shrink-0"
+              />
+            )}
+            <ComposerContextLabel>
+              <span dir={triggerLabel ? textDirection(triggerLabel) : undefined}>
+                <SelectValue />
+              </span>
+            </ComposerContextLabel>
           </span>
-        </ComposerContextLabel>
+        ) : (
+          <>
+            {autoEnvironmentLabel ? (
+              <ScaleIcon className="size-3 shrink-0" aria-hidden="true" />
+            ) : (
+              <EnvironmentMachineIcon
+                kind={activeEnvironment?.machine ?? "server"}
+                className="size-3 shrink-0"
+              />
+            )}
+            <ComposerContextLabel>
+              <span dir={triggerLabel ? textDirection(triggerLabel) : undefined}>
+                <SelectValue />
+              </span>
+            </ComposerContextLabel>
+          </>
+        )}
       </SharedTooltipTrigger>
       <SelectPopup
         alignItemWithTrigger={false}

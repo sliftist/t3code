@@ -51,7 +51,16 @@ import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { shortcutLabelForCommand } from "../../keybindings";
 import { cn } from "../../lib/utils";
-import { SlidersHorizontalIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  PanelBottomIcon,
+  PanelRightIcon,
+  SlidersHorizontalIcon,
+} from "lucide-react";
+import { useGT } from "gt-react";
+import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
+import { moveSplitThread, useSplitPaneSlot } from "../../splitPaneStore";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_ICON_CLASS,
@@ -104,6 +113,14 @@ interface ThreadDetailsPanelProps extends Pick<
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   usage: ThreadDetailsUsageInput;
   taskList: TaskListPlan | null;
+  terminalAvailable?: boolean;
+  terminalOpen?: boolean;
+  terminalShortcutLabel?: string | null;
+  onToggleTerminal?: () => void;
+  rightPanelAvailable?: boolean;
+  rightPanelOpen?: boolean;
+  rightPanelShortcutLabel?: string | null;
+  onToggleRightPanel?: () => void;
 }
 
 const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId) =>
@@ -114,6 +131,7 @@ const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId
 );
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+  const gt = useGT();
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
@@ -122,6 +140,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
+  const splitPaneSlot = useSplitPaneSlot(props.isServerThread ? activeThreadRef : null);
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const scratchWorkspaceRoot = useAtomValue(scratchWorkspaceRootAtomFamily(props.environmentId));
   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
@@ -359,6 +378,99 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         };
         return (
           <>
+            {props.onToggleTerminal || props.onToggleRightPanel || splitPaneSlot !== null ? (
+              <div className="flex flex-col border-b border-border/60 p-1.5">
+                {splitPaneSlot !== null ? (
+                  <div className="flex h-7 items-center gap-1 px-2 text-xs text-foreground">
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {gt`Split slot ${{ current: splitPaneSlot.index + 1 }}/${{ total: splitPaneSlot.total }}`}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={splitPaneSlot.index <= 0}
+                      aria-label={gt`Move to previous slot`}
+                      onClick={() => moveSplitThread(activeThreadRef, "prev")}
+                      className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded border border-border/80 bg-secondary/60 px-1.5 text-2xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ArrowLeftIcon className="size-3" aria-hidden />
+                      <T>Prev</T>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={splitPaneSlot.index >= splitPaneSlot.total - 1}
+                      aria-label={gt`Move to next slot`}
+                      onClick={() => moveSplitThread(activeThreadRef, "next")}
+                      className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded border border-border/80 bg-secondary/60 px-1.5 text-2xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <T>Next</T>
+                      <ArrowRightIcon className="size-3" aria-hidden />
+                    </button>
+                  </div>
+                ) : null}
+                {props.onToggleTerminal ? (
+                  <ThreadDetailsControl
+                    size="xs"
+                    variant="ghost"
+                    part="row"
+                    panel
+                    disabled={props.terminalAvailable === false}
+                    onPointerEnter={
+                      props.terminalAvailable !== false ? preloadThreadTerminalDrawer : undefined
+                    }
+                    onFocus={
+                      props.terminalAvailable !== false ? preloadThreadTerminalDrawer : undefined
+                    }
+                    onClick={props.onToggleTerminal}
+                    aria-pressed={props.terminalOpen}
+                    className={cn(props.terminalOpen && "bg-accent/70 text-foreground")}
+                  >
+                    <PanelBottomIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                    <span
+                      className={cn("ml-0.5 flex-1 text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}
+                    >
+                      <T>Terminal drawer</T>
+                    </span>
+                    {props.terminalOpen ? (
+                      <span className="text-2xs font-medium text-primary">
+                        <T>Open</T>
+                      </span>
+                    ) : props.terminalShortcutLabel ? (
+                      <span className="text-2xs text-muted-foreground">
+                        {props.terminalShortcutLabel}
+                      </span>
+                    ) : null}
+                  </ThreadDetailsControl>
+                ) : null}
+                {props.onToggleRightPanel ? (
+                  <ThreadDetailsControl
+                    size="xs"
+                    variant="ghost"
+                    part="row"
+                    panel
+                    disabled={props.rightPanelAvailable === false}
+                    onClick={props.onToggleRightPanel}
+                    aria-pressed={props.rightPanelOpen}
+                    className={cn(props.rightPanelOpen && "bg-accent/70 text-foreground")}
+                  >
+                    <PanelRightIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                    <span
+                      className={cn("ml-0.5 flex-1 text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}
+                    >
+                      <T>Right panel</T>
+                    </span>
+                    {props.rightPanelOpen ? (
+                      <span className="text-2xs font-medium text-primary">
+                        <T>Open</T>
+                      </span>
+                    ) : props.rightPanelShortcutLabel ? (
+                      <span className="text-2xs text-muted-foreground">
+                        {props.rightPanelShortcutLabel}
+                      </span>
+                    ) : null}
+                  </ThreadDetailsControl>
+                ) : null}
+              </div>
+            ) : null}
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
 

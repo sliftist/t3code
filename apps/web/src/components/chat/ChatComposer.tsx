@@ -495,6 +495,8 @@ export interface ChatComposerHandle {
 
 export interface ChatComposerProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
+  /** Compact context & weekly usage stats shown between the attach button and model picker. */
+  composerInlineStats?: import("react").ReactNode;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
   attachmentUploadsCapabilityKnown: boolean;
@@ -5315,6 +5317,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {props.composerInlineStats ? (
+                  <div className="me-2 min-w-0 shrink">{props.composerInlineStats}</div>
+                ) : null}
                 {keys.length > 0 ? (
                   <Button
                     type="button"

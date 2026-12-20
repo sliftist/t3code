@@ -69,7 +69,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       className="relative shrink-0 [-webkit-app-region:no-drag]"
       pressed={threadPanelOpen}
       onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
-      aria-label={gt`Toggle thread details panel`}
+      aria-label={gt`Details`}
       variant="ghost"
       size="sm"
     >
@@ -81,8 +81,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       render={<span className="flex shrink-0" data-thread-panel-toggle />}
       label={
         threadPanelShortcutLabel
-          ? gt`Toggle thread details (${{ shortcut: threadPanelShortcutLabel }})`
-          : gt`Toggle thread details`
+          ? gt`Details (${{ shortcut: threadPanelShortcutLabel }})`
+          : gt`Details`
       }
       side="bottom"
     >
@@ -231,6 +231,7 @@ export function WorkspaceTitlebarControls(props: {
   readonly maximized: boolean;
   readonly onToggleMaximized: () => void;
   readonly maximizeShortcutLabel: string | null;
+  readonly contained?: boolean | undefined;
   readonly children: ReactNode;
 }) {
   const { rightPanelOpen, maximized } = props;
@@ -260,7 +261,8 @@ export function WorkspaceTitlebarControls(props: {
     <div
       ref={controlsRef}
       className={cn(
-        "pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
+        "pointer-events-none top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
+        props.contained ? "absolute" : "fixed",
         mobileSidebarSheetMounted && "hidden",
       )}
       data-workspace-titlebar-controls

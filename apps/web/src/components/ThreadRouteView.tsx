@@ -86,9 +86,11 @@ export function useThreadLoadFailure(
 export function ThreadRouteView({
   target,
   background = false,
+  containedTitlebarControls = false,
 }: {
   target: ThreadRouteTarget;
   background?: boolean;
+  containedTitlebarControls?: boolean;
 }) {
   const navigate = useNavigate();
   // Matches still name the thread being left while a navigation away from it loads.
@@ -215,6 +217,7 @@ export function ThreadRouteView({
           threadId={draftSession.threadId}
           routeKind="draft"
           forceExpandedMobileComposer
+          containedTitlebarControls={containedTitlebarControls}
         />
       );
     } else if (draftRedirect && hiddenKeys.has(threadKey(draftRedirect))) {
@@ -237,6 +240,7 @@ export function ThreadRouteView({
           environmentId={draftRedirect.environmentId}
           threadId={draftRedirect.threadId}
           routeKind="server"
+          containedTitlebarControls={containedTitlebarControls}
         />
       );
       redirect = (
@@ -272,6 +276,7 @@ export function ThreadRouteView({
         environmentId={target.threadRef.environmentId}
         threadId={target.threadRef.threadId}
         routeKind="server"
+        containedTitlebarControls={containedTitlebarControls}
       />
     );
   }

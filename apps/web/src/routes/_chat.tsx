@@ -1,29 +1,186 @@
-import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useRouter } from "@tanstack/react-router";
+import { useGT } from "gt-react";
+import { PanelLeftOpenIcon, StickyNoteIcon } from "lucide-react";
+import { useEffect } from "react";
 
+import { PinnedSplitPane } from "../components/PinnedSplitPane";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { SidebarInset } from "../components/ui/sidebar";
+import { resolveOrCreateNoteId } from "../lib/notesApi";
+import {
+  attachSplitPaneRouter,
+  isNoteThreadRef,
+  makeNoteThreadRef,
+  pinSplitThread,
+  setMainPaneCollapsed,
+  setSplitPaneRows,
+  useSplitPaneState,
+  type SplitPaneEntry,
+  type SplitPaneRows,
+} from "../splitPaneStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { cn } from "../lib/utils";
+
+function chunkSplitColumns(
+  entries: readonly SplitPaneEntry[],
+  rowsPerColumn: number,
+): readonly (readonly SplitPaneEntry[])[] {
+  const columns: SplitPaneEntry[][] = [];
+  for (let index = 0; index < entries.length; index += rowsPerColumn) {
+    columns.push(entries.slice(index, index + rowsPerColumn));
+  }
+  return columns;
+}
 
 function ChatRouteLayout() {
+  const gt = useGT();
+  const router = useRouter();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds the split-pane URL store to the live router instance (including across HMR)
+  useEffect(() => {
+    attachSplitPaneRouter(router);
+  }, [router]);
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget, modalOpen } = useShownThreadRouteTarget();
+  const { panes: splitPanes, rows: splitPaneRows, mainCollapsed } = useSplitPaneState();
+  const showSplitPanes = splitPanes.length > 0 && !modalOpen;
+  const hideMainPane = showSplitPanes && mainCollapsed;
+  const splitColumns = showSplitPanes ? chunkSplitColumns(splitPanes, splitPaneRows) : [];
+
+  const handleAddNotePane = () => {
+    const pinnedNoteIds = new Set(
+      splitPanes
+        .filter((entry) => isNoteThreadRef(entry.threadRef))
+        .map((entry) => entry.threadRef.threadId),
+    );
+    void resolveOrCreateNoteId(pinnedNoteIds).then((noteId) => {
+      pinSplitThread(makeNoteThreadRef(noteId));
+    });
+  };
+
+  const mainPane = shownTarget ? (
+    <ThreadRouteView
+      target={shownTarget}
+      background={modalOpen || hideMainPane}
+      containedTitlebarControls={showSplitPanes}
+    />
+  ) : modalOpen ? (
+    <SidebarInset className="h-dvh" />
+  ) : (
+    <Outlet />
+  );
+
   return (
     <>
-      {shownTarget?.kind === "server" && !modalOpen ? (
+      {shownTarget?.kind === "server" && !modalOpen && !hideMainPane ? (
         <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
       ) : null}
-      {shownTarget ? (
-        <ThreadRouteView target={shownTarget} background={modalOpen} />
-      ) : modalOpen ? (
-        <SidebarInset className="h-dvh" />
-      ) : (
-        <Outlet />
-      )}
+      <div
+        className={
+          showSplitPanes
+            ? "flex h-svh min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden md:h-dvh"
+            : "contents"
+        }
+      >
+        <div
+          inert={hideMainPane}
+          className={
+            hideMainPane
+              ? "hidden"
+              : showSplitPanes
+                ? "flex h-full min-h-0 min-w-[360px] flex-1 flex-col overflow-hidden"
+                : "contents"
+          }
+        >
+          {mainPane}
+        </div>
+        {hideMainPane ? (
+          <div className="flex h-full w-8 shrink-0 flex-col items-center gap-2 border-r border-border bg-background pt-2">
+            <SharedTooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={gt`Show main pane`}
+                  onClick={() => setMainPaneCollapsed(false)}
+                  className="grid size-6 cursor-pointer place-items-center rounded-md border border-border/80 bg-secondary/60 text-foreground transition-colors hover:border-foreground/40 hover:bg-secondary"
+                >
+                  <PanelLeftOpenIcon className="size-3.5" aria-hidden />
+                </button>
+              }
+              label={gt`Show main pane`}
+              side="right"
+            />
+            <SharedTooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={gt`Pin note pane`}
+                  onClick={handleAddNotePane}
+                  className="grid size-6 cursor-pointer place-items-center rounded-md border border-border/80 bg-secondary/60 text-amber-300 transition-colors hover:border-amber-300/60 hover:bg-secondary hover:text-amber-200"
+                >
+                  <StickyNoteIcon className="size-3.5" aria-hidden />
+                </button>
+              }
+              label={gt`Pin note pane`}
+              side="right"
+            />
+            <div
+              role="group"
+              aria-label={gt`Pinned rows`}
+              className="flex flex-col items-center gap-0.5 rounded-md border border-border/80 bg-secondary/40 p-0.5"
+            >
+              {([1, 2, 3] as const satisfies readonly SplitPaneRows[]).map((rowCount) => {
+                const active = splitPaneRows === rowCount;
+                return (
+                  <button
+                    key={rowCount}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={gt`${{ count: rowCount }} rows`}
+                    onClick={() => setSplitPaneRows(rowCount)}
+                    className={cn(
+                      "grid size-5 cursor-pointer place-items-center rounded text-2xs font-medium tabular-nums transition-colors",
+                      active
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )}
+                  >
+                    {rowCount}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+        {showSplitPanes
+          ? splitColumns.map((column, columnIndex) => (
+              <div
+                key={`split-col-${columnIndex}`}
+                className={cn(
+                  "flex h-full min-h-0 min-w-[360px] flex-1 flex-col overflow-hidden bg-background",
+                  (!hideMainPane || columnIndex > 0) && "border-l border-border",
+                )}
+              >
+                {column.map((entry, rowIndex) => (
+                  <div
+                    key={entry.key}
+                    className={cn(
+                      "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+                      rowIndex > 0 && "border-t border-border",
+                    )}
+                  >
+                    <PinnedSplitPane threadRef={entry.threadRef} />
+                  </div>
+                ))}
+              </div>
+            ))
+          : null}
+      </div>
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
     </>

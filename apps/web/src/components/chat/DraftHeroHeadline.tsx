@@ -205,9 +205,14 @@ export function DraftHeroHeadline({
     <button
       type="button"
       onClick={openAddProject}
-      className="pointer-events-auto inline min-w-0 max-w-full cursor-pointer border-muted-foreground/35 border-b border-dotted text-muted-foreground/60 transition-colors hover:border-muted-foreground/60 hover:text-muted-foreground/80 focus-visible:rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="pointer-events-auto inline min-w-0 max-w-full cursor-pointer border-foreground/45 border-b border-dotted text-foreground transition-colors hover:border-foreground focus-visible:rounded-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      <DraftProjectName value={resolvedProjectTitle ?? gt`Add a project`} singleLine />
+      <span
+        key={`${activeProjectRef?.environmentId ?? ""}:${activeProjectRef?.projectId ?? ""}:${resolvedProjectTitle ?? ""}`}
+        className="inline-flex min-w-0 max-w-full items-center rounded-md px-1.5 -mx-1.5 animate-draft-project-flash"
+      >
+        <DraftProjectName value={resolvedProjectTitle ?? gt`Add a project`} singleLine />
+      </span>
     </button>
   );
 
@@ -432,7 +437,12 @@ function DraftHeroProjectPicker({
             />
           }
         >
-          <DraftProjectName value={triggerLabel} singleLine />
+          <span
+            key={`${activeProjectRef?.environmentId ?? ""}:${activeProjectRef?.projectId ?? ""}:${triggerLabel}`}
+            className="inline-flex min-w-0 max-w-full items-center rounded-md px-1.5 -mx-1.5 animate-draft-project-flash"
+          >
+            <DraftProjectName value={triggerLabel} singleLine />
+          </span>
         </TooltipTrigger>
         {resolvedProjectTitle && !isScratchDraft ? (
           <TooltipPopup side="top" dir={textDirection(resolvedProjectTitle)}>

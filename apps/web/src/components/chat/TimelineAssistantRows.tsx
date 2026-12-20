@@ -29,6 +29,8 @@ import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { readEnvironmentThreadsWithFamily, readThreadTurnItems } from "../../state/entities";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
@@ -309,7 +311,79 @@ function AssistantMessageMeta({
           {formatDayAwareTimestamp(message.updatedAt, ctx.timestampFormat, undefined, undefined, m)}
         </SharedTooltipTrigger>
       )}
+      {!message.streaming && projectedItem ? (
+        <AssistantTurnTokenUsage projectedItem={projectedItem} />
+      ) : null}
     </div>
+  );
+}
+
+function AssistantTurnTokenUsage({
+  projectedItem,
+}: {
+  readonly projectedItem: NonNullable<Extract<TimelineRow, { kind: "message" }>["projectedItem"]>;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const support = useV2ItemSupport({
+    environmentId: ctx.activeThreadEnvironmentId,
+    sourceThreadId: projectedItem.sourceThreadId,
+    sourceItemId: projectedItem.sourceItemId,
+  });
+  const tokenUsage = support.providerTurn?.tokenUsage;
+  if (!tokenUsage) return null;
+
+  const hasInOut = tokenUsage.inputTokens !== undefined || tokenUsage.outputTokens !== undefined;
+  const compactText = hasInOut
+    ? [
+        tokenUsage.inputTokens !== undefined
+          ? `${formatContextWindowTokens(tokenUsage.inputTokens, locale)} in`
+          : null,
+        tokenUsage.outputTokens !== undefined
+          ? `${formatContextWindowTokens(tokenUsage.outputTokens, locale)} out`
+          : null,
+      ]
+        .filter((part): part is string => part !== null)
+        .join(" / ")
+    : gt`${{ tokens: formatContextWindowTokens(tokenUsage.usedTokens, locale) }} tok`;
+
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span className="inline-flex items-center gap-1 text-muted-foreground text-xs tabular-nums">
+          <span aria-hidden>·</span>
+          <span>{compactText}</span>
+        </span>
+      }
+      label={
+        <div className="flex flex-col gap-0.5">
+          <span className="text-foreground">
+            {tokenUsage.maxTokens != null && tokenUsage.maxTokens > 0
+              ? gt`Turn context: ${{ used: tokenUsage.usedTokens.toLocaleString(locale) }} / ${{ max: tokenUsage.maxTokens.toLocaleString(locale) }} tokens`
+              : gt`Turn tokens: ${{ used: tokenUsage.usedTokens.toLocaleString(locale) }}`}
+          </span>
+          {tokenUsage.inputTokens !== undefined ? (
+            <span className="text-muted-foreground">
+              {tokenUsage.cachedInputTokens !== undefined && tokenUsage.cachedInputTokens > 0
+                ? gt`Input: ${{ tokens: tokenUsage.inputTokens.toLocaleString(locale) }} (${{ cached: tokenUsage.cachedInputTokens.toLocaleString(locale) }} cached)`
+                : gt`Input: ${{ tokens: tokenUsage.inputTokens.toLocaleString(locale) }}`}
+            </span>
+          ) : null}
+          {tokenUsage.outputTokens !== undefined ? (
+            <span className="text-muted-foreground">
+              {gt`Output: ${{ tokens: tokenUsage.outputTokens.toLocaleString(locale) }}`}
+            </span>
+          ) : null}
+          {tokenUsage.reasoningOutputTokens !== undefined &&
+          tokenUsage.reasoningOutputTokens > 0 ? (
+            <span className="text-muted-foreground">
+              {gt`Reasoning: ${{ tokens: tokenUsage.reasoningOutputTokens.toLocaleString(locale) }}`}
+            </span>
+          ) : null}
+        </div>
+      }
+    />
   );
 }
 

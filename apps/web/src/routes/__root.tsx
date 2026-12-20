@@ -76,6 +76,47 @@ import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 let hostedPairingPageOpened = false;
 
 export const Route = createRootRoute({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { pin?: string | undefined; rows?: string | undefined; main?: string | undefined } => {
+    const validated: { pin?: string; rows?: string; main?: string } = {};
+    if (typeof search.pin === "string" && search.pin.length > 0) {
+      validated.pin = search.pin;
+    }
+    if (search.rows === "2" || search.rows === "3" || search.rows === 2 || search.rows === 3) {
+      validated.rows = String(search.rows);
+    }
+    if (search.main === "0" || search.main === 0) {
+      validated.main = "0";
+    }
+    return validated;
+  },
+  search: {
+    middlewares: [
+      ({ search, next }) => {
+        const result = { ...(next(search) as Record<string, unknown>) };
+        if (!("pin" in result) && typeof search.pin === "string" && search.pin.length > 0) {
+          result.pin = search.pin;
+        }
+        if (result.pin === undefined || result.pin === "") {
+          delete result.pin;
+        }
+        if (!("rows" in result) && (search.rows === "2" || search.rows === "3")) {
+          result.rows = search.rows;
+        }
+        if (result.rows === undefined || result.rows === "" || result.rows === "1") {
+          delete result.rows;
+        }
+        if (!("main" in result) && search.main === "0") {
+          result.main = "0";
+        }
+        if (result.main !== "0") {
+          delete result.main;
+        }
+        return result;
+      },
+    ],
+  },
   beforeLoad: async ({ location }) => {
     if (location.pathname !== "/pair") hostedPairingPageOpened = false;
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must

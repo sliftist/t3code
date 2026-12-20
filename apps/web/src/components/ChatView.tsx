@@ -260,6 +260,7 @@ import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/vo
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
+import { useIsSplitThreadPinned, toggleSplitThread } from "../splitPaneStore";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
 import { projectScriptIdFromCommand } from "~/projectScripts";
@@ -362,6 +363,7 @@ import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
+import { ComposerInlineStats } from "./chat/ComposerInlineStats";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
@@ -524,6 +526,10 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
       embedded?: SideChatParentPanel;
+      /** Rendered as a pinned right-hand split-screen pane (no left sidebar). */
+      splitPane?: boolean;
+      /** Keep top-right titlebar controls positioned inside this pane rather than viewport-fixed. */
+      containedTitlebarControls?: boolean;
       routeKind: "server";
       draftId?: never;
     }
@@ -534,6 +540,8 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
       embedded?: never;
+      splitPane?: never;
+      containedTitlebarControls?: boolean;
       routeKind: "draft";
       draftId: DraftId;
     };
@@ -618,6 +626,8 @@ export default function ChatView(props: ChatViewProps) {
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
     embedded: parentPanel,
+    splitPane = false,
+    containedTitlebarControls = false,
   } = props;
   const embedded = parentPanel !== undefined;
   const view = useOwnerWindow();
@@ -4031,6 +4041,11 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const handleUnreadyDroppedImagesStable = useStableCallback(handleUnreadyDroppedImages);
+  const isSplitPinned = useIsSplitThreadPinned(isServerThread ? activeThreadRef : null);
+  const handleToggleSplitPin = () => {
+    if (!isServerThread || !activeThreadRef) return;
+    toggleSplitThread(activeThreadRef);
+  };
   // Above the early return, where React Compiler can cache it for the side chat pane.
   const sideChatParentPanel = {
     hostRef: scopeThreadRef(environmentId, threadId),
@@ -4124,6 +4139,8 @@ export default function ChatView(props: ChatViewProps) {
     <PanelLayoutControls
       {...panelToggleControlProps}
       showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showTerminalControl={false}
+      showRightPanelControl={false}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -4135,6 +4152,7 @@ export default function ChatView(props: ChatViewProps) {
       maximized={rightPanelMaximized}
       onToggleMaximized={toggleRightPanelMaximizedStable}
       maximizeShortcutLabel={rightPanelMaximizeShortcutLabel}
+      contained={splitPane || containedTitlebarControls}
     >
       {panelToggleControls}
     </WorkspaceTitlebarControls>
@@ -4193,7 +4211,7 @@ export default function ChatView(props: ChatViewProps) {
                       "wco:pr-(--workspace-native-controls-inset)",
                   )
                 : "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center pl-(--workspace-gutter-start) pr-(--workspace-gutter-end)",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+              !splitPane && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
             {isElectron && rightPanelControlsAtRoot ? (
@@ -4224,6 +4242,9 @@ export default function ChatView(props: ChatViewProps) {
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
+              isSplitPinned={isSplitPinned}
+              isSplitPane={splitPane}
+              onToggleSplitPin={isServerThread ? handleToggleSplitPin : undefined}
             />
           </header>
         )}
@@ -4499,6 +4520,20 @@ export default function ChatView(props: ChatViewProps) {
                                 onMultipleModelSelectionsChange={setMultipleModelSelectionsStable}
                                 composerRef={composerRef}
                                 composerDraftTarget={composerDraftTarget}
+                                composerInlineStats={
+                                  <ComposerInlineStats
+                                    environmentId={environmentId}
+                                    cwd={gitCwd}
+                                    usage={{
+                                      providerInstanceId: activeProviderInstanceId,
+                                      model: activeUsageModel,
+                                      sources:
+                                        serverConfig?.usageLimitSources ??
+                                        EMPTY_USAGE_LIMIT_SOURCES,
+                                      contextWindow: activeContextWindow,
+                                    }}
+                                  />
+                                }
                                 environmentId={environmentId}
                                 attachmentUploadsCapabilityKnown={attachmentUploadsCapabilityKnown}
                                 supportsAttachmentUploads={supportsAttachmentUploads}
@@ -4844,6 +4879,14 @@ export default function ChatView(props: ChatViewProps) {
                     contextWindow: activeContextWindow,
                   }}
                   taskList={detailsTaskList}
+                  terminalAvailable={panelToggleControlProps.terminalAvailable}
+                  terminalOpen={panelToggleControlProps.terminalOpen}
+                  terminalShortcutLabel={panelToggleControlProps.terminalShortcutLabel}
+                  onToggleTerminal={panelToggleControlProps.onToggleTerminal}
+                  rightPanelAvailable={panelToggleControlProps.rightPanelAvailable}
+                  rightPanelOpen={panelToggleControlProps.rightPanelOpen}
+                  rightPanelShortcutLabel={panelToggleControlProps.rightPanelShortcutLabel}
+                  onToggleRightPanel={panelToggleControlProps.onToggleRightPanel}
                 />
 
                 <PullRequestThreadDialogHost

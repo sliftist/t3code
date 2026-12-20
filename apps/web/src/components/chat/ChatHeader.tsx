@@ -16,7 +16,16 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import {
+  ArrowRightIcon,
+  ChevronDownIcon,
+  PanelLeftCloseIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
+  Rows3Icon,
+  StickyNoteIcon,
+} from "lucide-react";
 import {
   memo,
   useEffect,
@@ -28,11 +37,11 @@ import {
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
-import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { useProjects } from "../../state/entities";
+import { useEnvironmentLabel, useEnvironmentMachine } from "../../state/environments";
 import { useProjectIconFallbacks } from "../../state/projects";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
@@ -41,6 +50,18 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { resolveOrCreateNoteId } from "../../lib/notesApi";
+import {
+  isNoteThreadRef,
+  makeNoteThreadRef,
+  pinSplitThread,
+  setMainPaneCollapsed,
+  setSplitPaneRows,
+  useSplitPanes,
+  useSplitPaneRows,
+  type SplitPaneRows,
+} from "../../splitPaneStore";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import {
   WorkspaceBreadcrumb,
@@ -69,6 +90,9 @@ interface ChatHeaderProps {
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
+  isSplitPinned?: boolean | undefined;
+  isSplitPane?: boolean | undefined;
+  onToggleSplitPin?: (() => void) | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -94,9 +118,26 @@ export const ChatHeader = memo(function ChatHeader({
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
+  isSplitPinned = false,
+  isSplitPane = false,
+  onToggleSplitPin,
 }: ChatHeaderProps) {
   const gt = useGT();
   const projects = useProjects();
+  const splitPaneRows = useSplitPaneRows();
+  const splitPanes = useSplitPanes();
+  const handleAddNotePane = () => {
+    const pinnedNoteIds = new Set(
+      splitPanes
+        .filter((entry) => isNoteThreadRef(entry.threadRef))
+        .map((entry) => entry.threadRef.threadId),
+    );
+    void resolveOrCreateNoteId(pinnedNoteIds).then((noteId) => {
+      pinSplitThread(makeNoteThreadRef(noteId));
+    });
+  };
+  const environmentLabel = useEnvironmentLabel(activeThreadEnvironmentId);
+  const environmentMachine = useEnvironmentMachine(activeThreadEnvironmentId);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
   const activeProjectName = activeProject
@@ -276,67 +317,111 @@ export const ChatHeader = memo(function ChatHeader({
       closeRename();
     }
   };
-  const projectLabel = activeProject ? (
-    <>
-      <ProjectFavicon
-        project={activeProject}
-        fallbackProjects={iconFallbacks}
-        className="size-3.5"
-      />
-      <MiddleTruncate
-        data-slot="workspace-breadcrumb-text"
-        value={activeProjectName ?? ""}
-        showTitle={false}
-        variant="cap-aligned"
-      />
-    </>
+  const draftProjectFlashKey =
+    !isServerThread && activeProject
+      ? `${activeThreadEnvironmentId}:${activeProject.id}:${activeProjectName ?? ""}`
+      : null;
+  const draftMachineFlashKey =
+    !isServerThread && environmentLabel
+      ? `${activeThreadEnvironmentId}:${activeProject?.id ?? ""}:${environmentLabel}`
+      : null;
+  const projectParensContent = activeProject ? (
+    draftProjectFlashKey !== null ? (
+      <span
+        key={draftProjectFlashKey}
+        className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 -mx-1 animate-draft-project-flash"
+      >
+        <ProjectFavicon
+          project={activeProject}
+          fallbackProjects={iconFallbacks}
+          className="size-3 shrink-0"
+        />
+        <span className="truncate">({activeProjectName ?? ""})</span>
+      </span>
+    ) : (
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+        <span className="truncate">({activeProjectName ?? ""})</span>
+      </span>
+    )
   ) : null;
+  const projectParensNode =
+    activeProject && projectParensContent ? (
+      onNewThreadInProject === undefined ? (
+        <SharedTooltipTrigger
+          render={
+            <span className="inline-flex min-w-0 max-w-[12rem] shrink items-center text-sm text-foreground/60" />
+          }
+          label={activeProjectName}
+        >
+          {projectParensContent}
+        </SharedTooltipTrigger>
+      ) : (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={gt`New thread in ${{ project: activeProjectName }}`}
+              onClick={onNewThreadInProject}
+              className="inline-flex min-w-0 max-w-[12rem] shrink cursor-pointer items-center rounded-sm text-sm text-foreground/60 transition-colors hover:text-foreground/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
+            />
+          }
+          label={
+            <>
+              <T>
+                New thread in <Var>{activeProjectName}</Var>
+              </T>
+            </>
+          }
+        >
+          {projectParensContent}
+        </SharedTooltipTrigger>
+      )
+    ) : null;
+  const machineLabelContent = environmentLabel ? (
+    draftMachineFlashKey !== null ? (
+      <span
+        key={draftMachineFlashKey}
+        className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 -mx-1 animate-draft-machine-flash"
+      >
+        <EnvironmentMachineIcon kind={environmentMachine} className="size-3 shrink-0" />
+        <span className="truncate" dir={textDirection(environmentLabel)}>
+          {environmentLabel}
+        </span>
+      </span>
+    ) : (
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+        <EnvironmentMachineIcon kind={environmentMachine} className="size-3 shrink-0" />
+        <span className="truncate" dir={textDirection(environmentLabel)}>
+          {environmentLabel}
+        </span>
+      </span>
+    )
+  ) : null;
+  const isLeftDuplicate = !isSplitPane && isSplitPinned;
   return (
     <div
       ref={breadcrumbContainerRef}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        "flex min-w-0 flex-1 items-center gap-2 pr-10 sm:gap-2.5",
+        rightPanelOpen && "pr-10",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
       <WorkspaceBreadcrumb
         ariaLabel={gt`Thread breadcrumb`}
-        className="flex-1 overflow-clip [overflow-clip-margin:2px]"
+        className="flex-1 overflow-clip [overflow-clip-margin:10px]"
       >
-        {activeProject ? (
+        {environmentLabel && machineLabelContent ? (
           <>
-            <WorkspaceBreadcrumbItem className="shrink">
-              {onNewThreadInProject === undefined ? (
-                <SharedTooltipTrigger
-                  render={
-                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground" />
-                  }
-                  label={activeProjectName}
-                >
-                  {projectLabel}
-                </SharedTooltipTrigger>
-              ) : (
-                <SharedTooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={gt`New thread in ${{ project: activeProjectName }}`}
-                      onClick={onNewThreadInProject}
-                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    />
-                  }
-                  label={
-                    <>
-                      <T>
-                        New thread in <Var>{activeProjectName}</Var>
-                      </T>
-                    </>
-                  }
-                >
-                  {projectLabel}
-                </SharedTooltipTrigger>
-              )}
+            <WorkspaceBreadcrumbItem className="max-w-[11rem] shrink">
+              <SharedTooltipTrigger
+                render={
+                  <span className="inline-flex min-w-0 max-w-full items-center text-xs text-muted-foreground" />
+                }
+                label={environmentLabel}
+              >
+                {machineLabelContent}
+              </SharedTooltipTrigger>
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
@@ -397,43 +482,67 @@ export const ChatHeader = memo(function ChatHeader({
               onFocus={(event) => event.currentTarget.select()}
               onKeyDown={handleRenameKeyDown}
             />
-          ) : isServerThread ? (
-            <SharedTooltipTrigger
-              render={
-                <button
-                  ref={titleButtonRef}
-                  type="button"
-                  aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
-                  aria-haspopup="menu"
-                  onClick={openMenuFromTitle}
-                  onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
-                  className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                />
-              }
-              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
-            >
-              <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
-                <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
-              </h2>
-              <ChevronDownIcon
-                aria-hidden
-                data-thread-title-chevron
-                className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
-              />
-            </SharedTooltipTrigger>
           ) : (
-            <SharedTooltipTrigger
-              render={
-                <h2
-                  aria-label={activeThreadTitle}
-                  className="min-w-0 flex-1"
-                  dir={textDirection(activeThreadTitle)}
+            <div className="flex min-w-0 max-w-full items-center gap-1.5">
+              {isServerThread ? (
+                <SharedTooltipTrigger
+                  render={
+                    <button
+                      ref={titleButtonRef}
+                      type="button"
+                      aria-label={gt`Thread actions for ${{ title: activeThreadTitle }}`}
+                      aria-haspopup="menu"
+                      onClick={openMenuFromTitle}
+                      onDoubleClick={canOperateThread ? handleTitleDoubleClick : undefined}
+                      className="group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    />
+                  }
+                  label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
+                >
+                  <h2 className="min-w-0" dir={textDirection(activeThreadTitle)}>
+                    <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+                  </h2>
+                  <ChevronDownIcon
+                    aria-hidden
+                    data-thread-title-chevron
+                    className="size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100"
+                  />
+                </SharedTooltipTrigger>
+              ) : (
+                <SharedTooltipTrigger
+                  render={
+                    <h2
+                      aria-label={activeThreadTitle}
+                      className="min-w-0"
+                      dir={textDirection(activeThreadTitle)}
+                    />
+                  }
+                  label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
+                >
+                  <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
+                </SharedTooltipTrigger>
+              )}
+              {isServerThread && canOperateThread ? (
+                <SharedTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={gt`Rename thread`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        startRename();
+                      }}
+                      className="grid size-5 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [-webkit-app-region:no-drag]"
+                    >
+                      <PencilIcon className="size-3" aria-hidden />
+                    </button>
+                  }
+                  label={gt`Rename thread`}
+                  side="bottom"
                 />
-              }
-              label={<div dir={textDirection(activeThreadTitle)}>{activeThreadTitle}</div>}
-            >
-              <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
-            </SharedTooltipTrigger>
+              ) : null}
+              {projectParensNode}
+            </div>
           )}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
@@ -454,6 +563,103 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {!isSplitPane && splitPanes.length > 0 ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              onClick={() => setMainPaneCollapsed(true)}
+              aria-label={gt`Collapse main pane`}
+              className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md border border-border/80 bg-secondary/60 text-foreground transition-colors hover:border-foreground/40 hover:bg-secondary [-webkit-app-region:no-drag]"
+            >
+              <PanelLeftCloseIcon className="size-3.5 shrink-0" aria-hidden />
+            </button>
+          }
+          label={<T>Collapse main pane</T>}
+          side="bottom"
+        />
+      ) : null}
+      {!isSplitPane ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              onClick={handleAddNotePane}
+              aria-label={gt`Add note pane`}
+              className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md border border-border/80 bg-secondary/60 text-amber-300 transition-colors hover:border-amber-300/60 hover:bg-secondary hover:text-amber-200 [-webkit-app-region:no-drag]"
+            >
+              <StickyNoteIcon className="size-3.5 shrink-0" aria-hidden />
+            </button>
+          }
+          label={<T>Pin note pane</T>}
+          side="bottom"
+        />
+      ) : null}
+      {!isSplitPane ? (
+        <SharedTooltipTrigger
+          render={
+            <div
+              role="group"
+              aria-label={gt`Pinned rows`}
+              className="inline-flex h-6 shrink-0 items-center rounded-md border border-border/80 bg-secondary/40 p-0.5 [-webkit-app-region:no-drag]"
+            >
+              <Rows3Icon className="mx-1 size-3 shrink-0 text-muted-foreground" aria-hidden />
+              {([1, 2, 3] as const satisfies readonly SplitPaneRows[]).map((rowCount) => {
+                const active = splitPaneRows === rowCount;
+                return (
+                  <button
+                    key={rowCount}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={gt`${{ count: rowCount }} rows`}
+                    onClick={() => setSplitPaneRows(rowCount)}
+                    className={cn(
+                      "grid h-5 min-w-5 cursor-pointer place-items-center rounded px-1 text-2xs font-medium tabular-nums transition-colors",
+                      active
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    )}
+                  >
+                    {rowCount}
+                  </button>
+                );
+              })}
+            </div>
+          }
+          label={gt`Pinned rows per column`}
+          side="bottom"
+        />
+      ) : null}
+      {isServerThread && onToggleSplitPin ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              onClick={onToggleSplitPin}
+              aria-pressed={isSplitPinned || isSplitPane}
+              aria-label={isSplitPane ? gt`Unpin` : isLeftDuplicate ? gt`Duplicate` : gt`Pin`}
+              className={cn(
+                "grid size-6 shrink-0 cursor-pointer place-items-center rounded-md border transition-colors [-webkit-app-region:no-drag]",
+                isLeftDuplicate
+                  ? "border-yellow-400/80 bg-yellow-400/25 text-yellow-300 hover:bg-yellow-400/35 hover:text-yellow-100"
+                  : isSplitPane
+                    ? "border-primary/60 bg-primary/15 text-primary hover:bg-primary/25 hover:text-foreground"
+                    : "border-border/80 bg-secondary/60 text-foreground hover:border-foreground/40 hover:bg-secondary",
+              )}
+            >
+              {isSplitPane ? (
+                <PinOffIcon className="size-3.5 shrink-0" aria-hidden />
+              ) : isLeftDuplicate ? (
+                <ArrowRightIcon className="size-3.5 shrink-0" aria-hidden />
+              ) : (
+                <PinIcon className="size-3.5 shrink-0" aria-hidden />
+              )}
+            </button>
+          }
+          label={isSplitPane ? <T>Unpin</T> : isLeftDuplicate ? <T>Duplicate</T> : <T>Pin</T>}
+          side="bottom"
+        />
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

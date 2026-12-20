@@ -230,6 +230,7 @@ interface RunContextSelectorProps {
   onUsePreviousWorktree: () => void;
   addTargets: readonly AddProjectTarget[];
   onAddToMachine: (environmentId: EnvironmentId) => void;
+  machineFlashKey?: string | undefined;
 }
 
 const RunContextSelector = memo(function RunContextSelector({
@@ -255,6 +256,7 @@ const RunContextSelector = memo(function RunContextSelector({
   onUsePreviousWorktree,
   addTargets,
   onAddToMachine,
+  machineFlashKey,
 }: RunContextSelectorProps) {
   const gt = useGT();
   const m = useMessages();
@@ -348,7 +350,7 @@ const RunContextSelector = memo(function RunContextSelector({
     </SharedTooltipTrigger>
   );
   const icon = showEnvironmentIndicator ? environmentIcon : workspaceIcon;
-  const triggerContent = (
+  const innerTriggerContent = (
     <>
       {icon}
       <ComposerContextLabel displayMode={isPanel ? "panel" : "toolbar"}>
@@ -363,6 +365,17 @@ const RunContextSelector = memo(function RunContextSelector({
       {mode === "machine" && !offersWorkspaceModes ? workspaceIcon : null}
     </>
   );
+  const triggerContent =
+    showEnvironmentIndicator && machineFlashKey !== undefined ? (
+      <span
+        key={machineFlashKey}
+        className="inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md px-1 -mx-1 animate-draft-machine-flash"
+      >
+        {innerTriggerContent}
+      </span>
+    ) : (
+      innerTriggerContent
+    );
 
   if (isLocked) {
     return (
@@ -841,6 +854,10 @@ export const BranchToolbar = memo(function BranchToolbar({
     !envModeLocked &&
     (activeProject.trackedFolders?.length ?? 0) > 0;
 
+  const draftMachineFlashKey = !isServerThread
+    ? `${environmentId}:${projectId}:${autoEnvironmentLabel ?? activeEnvironmentOption?.label ?? ""}`
+    : undefined;
+
   const runContextProps = {
     forceNewWorktree,
     offersWorkspaceModes: showGitControls,
@@ -862,6 +879,7 @@ export const BranchToolbar = memo(function BranchToolbar({
     onUsePreviousWorktree,
     addTargets,
     onAddToMachine,
+    machineFlashKey: draftMachineFlashKey,
   } satisfies RunContextSelectorProps;
 
   if (layout === "panel") {
@@ -937,6 +955,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 envLocked={machineLocked}
                 environmentId={environmentId}
                 availableEnvironments={availableEnvironments}
+                flashKey={draftMachineFlashKey}
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
                 {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
               />
