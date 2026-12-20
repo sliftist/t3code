@@ -51,6 +51,7 @@ import {
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
+  DEFAULT_RUNTIME_MODE,
   type DesktopWslState,
   type EnvironmentId,
   type FilesystemBrowseResult,
@@ -157,6 +158,9 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { pinSplitThread } from "../splitPaneStore";
+import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
+import { newThreadId } from "../lib/utils";
 import {
   readVisibleThreadShells,
   useAnyEnvironmentHiding,
@@ -749,7 +753,35 @@ function OpenCommandPaletteDialog(props: {
     }
     return true;
   };
-  const openProjectNewThread = (projectRef: ScopedProjectRef) => {
+  const launchEmptyThread = useOrchestrationCommand(threadEnvironment.launchEmpty);
+  const openProjectNewThread = async (projectRef: ScopedProjectRef) => {
+    if (addProjectDraftId === null) {
+      const providers = readEnvironmentProviders(projectRef.environmentId);
+      const envSettings = environments.find(
+        (entry) => entry.environmentId === projectRef.environmentId,
+      )?.serverConfig?.settings;
+      const modelSelection = envSettings
+        ? resolveProjectDefaultProviderModelSelection(providers, envSettings, projectRef.projectId)
+        : null;
+      if (modelSelection !== null) {
+        const threadId = newThreadId();
+        const result = await launchEmptyThread({
+          environmentId: projectRef.environmentId,
+          input: {
+            threadId,
+            projectId: projectRef.projectId,
+            title: gt`New thread`,
+            modelSelection,
+            runtimeMode: envSettings?.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
+            interactionMode: "default",
+          },
+        });
+        if (result._tag === "Success") {
+          pinSplitThread({ environmentId: projectRef.environmentId, threadId });
+          return;
+        }
+      }
+    }
     const group =
       addProjectDraftId === null
         ? undefined
