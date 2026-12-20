@@ -33,11 +33,13 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
 import { toastManager } from "../ui/toast";
+import { useScratchProject } from "~/hooks/useScratchProject";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { useProjects } from "../../state/entities";
@@ -104,6 +106,54 @@ function resolveRenameCommit(input: {
   if (trimmed.length === 0) return { action: "reject-empty" };
   if (trimmed === input.originalTitle) return { action: "noop" };
   return { action: "commit", title: trimmed };
+}
+
+/** The thread's machine. A click opens a new thread there without a project. */
+function MachineBreadcrumb({
+  environmentId,
+  label,
+  startsThreads,
+  children,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly startsThreads: boolean;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  const { scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
+  // Null while the machine is not connected, or where threads without a project are off.
+  if (!startsThreads || scratchWorkspaceRootFor(environmentId) === null) {
+    return (
+      <SharedTooltipTrigger
+        render={
+          <span className="inline-flex min-w-0 max-w-full items-center text-xs text-muted-foreground" />
+        }
+        label={label}
+      >
+        {children}
+      </SharedTooltipTrigger>
+    );
+  }
+  const newThreadLabel = gt`New thread on ${{ machine: label }}`;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          aria-label={newThreadLabel}
+          // The new thread opens in the main pane, which may be folded away beside split panes.
+          onClick={() =>
+            void startScratchThread(environmentId).then(() => setMainPaneCollapsed(false))
+          }
+          className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]"
+        />
+      }
+      label={newThreadLabel}
+    >
+      {children}
+    </SharedTooltipTrigger>
+  );
 }
 
 export const ChatHeader = memo(function ChatHeader({
@@ -416,14 +466,14 @@ export const ChatHeader = memo(function ChatHeader({
         {environmentLabel && machineLabelContent ? (
           <>
             <WorkspaceBreadcrumbItem className="max-w-[11rem] shrink">
-              <SharedTooltipTrigger
-                render={
-                  <span className="inline-flex min-w-0 max-w-full items-center text-xs text-muted-foreground" />
-                }
+              <MachineBreadcrumb
+                environmentId={activeThreadEnvironmentId}
                 label={environmentLabel}
+                // As with the project, a pop-out starts no threads.
+                startsThreads={onNewThreadInProject !== undefined}
               >
                 {machineLabelContent}
-              </SharedTooltipTrigger>
+              </MachineBreadcrumb>
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
