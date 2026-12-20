@@ -367,6 +367,7 @@ import {
   type ComposerPromptHistory,
 } from "./chat/composerPromptHistory";
 import { ComposerInlineStats } from "./chat/ComposerInlineStats";
+import { ThreadTitleUsageBar } from "./chat/ThreadTitleUsageBar";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import { pendingDraftWork } from "./chat/pendingDraftWork";
@@ -513,6 +514,7 @@ import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplat
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
+const EMPTY_PROVIDER_TURNS: ThreadStructure["providerTurns"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
@@ -4226,6 +4228,16 @@ export default function ChatView(props: ChatViewProps) {
               !splitPane && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             )}
           >
+            {isServerThread ? (
+              <ThreadTitleUsageBar
+                environmentId={environmentId}
+                cwd={gitCwd}
+                providerInstanceId={activeProviderInstanceId}
+                model={activeUsageModel}
+                providerTurns={serverProjection?.providerTurns ?? EMPTY_PROVIDER_TURNS}
+                sources={serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES}
+              />
+            ) : null}
             {isElectron && rightPanelControlsAtRoot ? (
               <span
                 aria-hidden

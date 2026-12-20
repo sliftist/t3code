@@ -8,9 +8,9 @@ import {
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import { Link } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { GaugeIcon, LayersIcon } from "lucide-react";
+import { useSyncExternalStore } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -20,7 +20,6 @@ import { cn } from "../../lib/utils";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import type { ThreadDetailsUsageInput, UsageTone } from "./ThreadDetailsUsage";
 import {
@@ -116,8 +115,45 @@ function readWindowStats(
   return { window, left, usedPercent, displayed, projectedDelta, tone, resetsAt };
 }
 
-function openUsageLimitsPage() {
-  saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
+type UsageDisplayMode = "projected" | "left";
+
+const USAGE_DISPLAY_MODE_STORAGE_KEY = "t3code.composerInlineUsageMode";
+const usageDisplayModeListeners = new Set<() => void>();
+
+function readUsageDisplayMode(): UsageDisplayMode {
+  try {
+    return window.localStorage.getItem(USAGE_DISPLAY_MODE_STORAGE_KEY) === "left"
+      ? "left"
+      : "projected";
+  } catch {
+    return "projected";
+  }
+}
+
+let currentUsageDisplayMode: UsageDisplayMode =
+  typeof window !== "undefined" ? readUsageDisplayMode() : "projected";
+
+function subscribeUsageDisplayMode(listener: () => void): () => void {
+  usageDisplayModeListeners.add(listener);
+  return () => {
+    usageDisplayModeListeners.delete(listener);
+  };
+}
+
+function getUsageDisplayModeSnapshot(): UsageDisplayMode {
+  return currentUsageDisplayMode;
+}
+
+function toggleUsageDisplayMode(): void {
+  currentUsageDisplayMode = currentUsageDisplayMode === "projected" ? "left" : "projected";
+  try {
+    window.localStorage.setItem(USAGE_DISPLAY_MODE_STORAGE_KEY, currentUsageDisplayMode);
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+  for (const listener of usageDisplayModeListeners) {
+    listener();
+  }
 }
 
 export function ComposerInlineStats({
@@ -133,6 +169,11 @@ export function ComposerInlineStats({
   const m = useMessages();
   const locale = useFormattingLocale();
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const displayMode = useSyncExternalStore(
+    subscribeUsageDisplayMode,
+    getUsageDisplayModeSnapshot,
+    () => "projected" as const,
+  );
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const providers = resolveProvidersForCwd(
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
@@ -320,13 +361,23 @@ export function ComposerInlineStats({
       {displayedReadings.length > 0 ? (
         <SharedTooltipTrigger
           render={
-            <Link
-              to="/usage"
-              onClick={openUsageLimitsPage}
-              className="inline-flex min-w-0 shrink items-center gap-1.5 truncate rounded px-1 py-0.5 font-medium transition-colors hover:bg-accent/60"
+            <button
+              type="button"
+              onClick={toggleUsageDisplayMode}
+              aria-pressed={displayMode === "left"}
+              className="inline-flex min-w-0 shrink cursor-pointer items-center gap-1.5 truncate rounded px-1 py-0.5 font-medium transition-colors hover:bg-accent/60"
             />
           }
-          label={usageTooltipContent}
+          label={
+            <div className="flex flex-col gap-1">
+              {usageTooltipContent}
+              <span className="border-t border-border/60 pt-1 text-muted-foreground">
+                {displayMode === "projected"
+                  ? gt`Click to show % left`
+                  : gt`Click to show end-of-period estimate`}
+              </span>
+            </div>
+          }
           side="top"
         >
           <GaugeIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
@@ -336,11 +387,11 @@ export function ComposerInlineStats({
               className={cn("truncate", toneClassName(entry.stats.tone))}
             >
               {shortLabel}{" "}
-              {entry.stats.projectedDelta !== null
-                ? formatProjectedDelta(entry.stats.projectedDelta)
-                : showUsed
-                  ? gt`${{ pct: entry.stats.displayed }}% used`
-                  : gt`${{ pct: entry.stats.displayed }}% left`}
+              {displayMode === "left"
+                ? `${entry.stats.left}%`
+                : entry.stats.projectedDelta !== null
+                  ? formatProjectedDelta(entry.stats.projectedDelta)
+                  : `${entry.stats.left}%`}
             </span>
           ))}
         </SharedTooltipTrigger>
