@@ -1,11 +1,12 @@
 import type { EnvironmentId, SharedPlan, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { ListChecksIcon, PlayIcon } from "lucide-react";
+import { CheckIcon, ListChecksIcon, PlayIcon } from "lucide-react";
 
 import {
   changeSharedPlan,
   claimedSteps,
   isAttached,
+  lastFinishedStep,
   useSharedPlans,
 } from "../../lib/sharedPlansApi";
 import { cn } from "../../lib/utils";
@@ -149,29 +150,48 @@ export function ThreadPlansMenu({
   );
 }
 
-/** The names of the plan steps this thread has claimed, under its header. */
+/** The names of the plan steps this thread has claimed, or its last finished step when idle. */
 export function ClaimedStepsBar({ environmentId, threadId }: ThreadProps) {
   const gt = useGT();
   const { plans } = useSharedPlans();
   const claimed = claimedSteps(plans, environmentId, threadId);
-  if (claimed.length === 0) return null;
+  if (claimed.length > 0) {
+    return (
+      <div
+        aria-label={gt`Claimed plan steps`}
+        className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border/60 bg-warning/8 px-3 py-1 text-xs"
+      >
+        {claimed.map(({ plan, step }) => (
+          <button
+            key={`${plan.id}:${step.name}`}
+            type="button"
+            title={plan.name}
+            onClick={() => openPlanPane(plan.id)}
+            className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-left font-medium text-warning-foreground hover:underline"
+          >
+            <PlayIcon className="size-3 shrink-0" aria-hidden />
+            <span className="min-w-0 truncate">{step.name}</span>
+          </button>
+        ))}
+      </div>
+    );
+  }
+  const finished = lastFinishedStep(plans, environmentId, threadId);
+  if (finished === null) return null;
   return (
     <div
       aria-label={gt`Claimed plan steps`}
-      className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border/60 bg-warning/8 px-3 py-1 text-xs"
+      className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border/60 bg-muted/40 px-3 py-1 text-xs"
     >
-      {claimed.map(({ plan, step }) => (
-        <button
-          key={`${plan.id}:${step.name}`}
-          type="button"
-          title={plan.name}
-          onClick={() => openPlanPane(plan.id)}
-          className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-left font-medium text-warning-foreground hover:underline"
-        >
-          <PlayIcon className="size-3 shrink-0" aria-hidden />
-          <span className="min-w-0 truncate">{step.name}</span>
-        </button>
-      ))}
+      <button
+        type="button"
+        title={finished.plan.name}
+        onClick={() => openPlanPane(finished.plan.id)}
+        className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-left font-medium text-muted-foreground opacity-65 transition-opacity hover:opacity-95 hover:underline"
+      >
+        <CheckIcon className="size-3 shrink-0 text-success" aria-hidden />
+        <span className="min-w-0 truncate line-through">{finished.step.name}</span>
+      </button>
     </div>
   );
 }

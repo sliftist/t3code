@@ -127,3 +127,32 @@ export const claimedSteps = (
       .filter((step) => isThread(step.claim, environmentId, threadId))
       .map((step) => ({ plan, step })),
   );
+
+/** The most recently finished step completed by this thread, across all plans. */
+export const lastFinishedStep = (
+  plans: readonly SharedPlan[],
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): { readonly plan: SharedPlan; readonly step: SharedPlanStep } | null => {
+  const stack: Array<{ readonly plan: SharedPlan; readonly steps: readonly SharedPlanStep[] }> =
+    plans.map((plan) => ({ plan, steps: plan.steps }));
+  let bestPlan: SharedPlan | null = null;
+  let bestStep: SharedPlanStep | null = null;
+  let bestAt = -1;
+  while (stack.length > 0) {
+    const entry = stack.pop()!;
+    for (const step of entry.steps) {
+      if (step.finished !== undefined && isThread(step.doneBy, environmentId, threadId)) {
+        const at = Date.parse(step.finished);
+        const timestamp = Number.isFinite(at) ? at : 0;
+        if (timestamp >= bestAt) {
+          bestPlan = entry.plan;
+          bestStep = step;
+          bestAt = timestamp;
+        }
+      }
+      if (step.steps.length > 0) stack.push({ plan: entry.plan, steps: step.steps });
+    }
+  }
+  return bestPlan !== null && bestStep !== null ? { plan: bestPlan, step: bestStep } : null;
+};
