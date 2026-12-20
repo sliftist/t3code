@@ -459,6 +459,11 @@ export default defineConfig(({ command, mode }) => {
         "@t3tools/client-runtime > @zip.js/zip.js/index-native.cjs",
         "effect/Array",
         "effect/Order",
+        // Opening the first note would otherwise find these late and reload the page.
+        "monaco-editor/basic-languages/monaco.contribution",
+        "monaco-editor/editor",
+        "monaco-editor/features/register.all",
+        "monaco-editor/languages/definitions/markdown/markdown",
         "react-dom/client",
       ],
     },

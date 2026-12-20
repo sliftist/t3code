@@ -16,7 +16,7 @@ import {
   StickyNoteIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 import {
   createNote,
@@ -56,6 +56,8 @@ import {
 } from "./ui/menu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Spinner } from "./ui/spinner";
+
+const NoteEditor = lazy(() => import("./notes/NoteEditor"));
 
 function formatShortTimestamp(iso: string): string {
   const date = new Date(iso);
@@ -270,38 +272,6 @@ export function NoteThreadPane({
       setActiveNote(updated);
     } catch {
       // Ignore transient rename errors.
-    }
-  };
-
-  const handleEditorKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-      event.preventDefault();
-      void flushSave();
-      return;
-    }
-    if (event.key === "Tab") {
-      event.preventDefault();
-      const target = event.currentTarget;
-      const start = target.selectionStart;
-      const end = target.selectionEnd;
-      if (event.shiftKey) {
-        const lineStart = content.lastIndexOf("\n", start - 1) + 1;
-        if (content.slice(lineStart, lineStart + 2) === "  ") {
-          const next = content.slice(0, lineStart) + content.slice(lineStart + 2);
-          handleContentChange(next);
-          window.requestAnimationFrame(() => {
-            target.selectionStart = Math.max(lineStart, start - 2);
-            target.selectionEnd = Math.max(lineStart, end - 2);
-          });
-        }
-      } else {
-        const next = `${content.slice(0, start)}  ${content.slice(end)}`;
-        handleContentChange(next);
-        window.requestAnimationFrame(() => {
-          target.selectionStart = start + 2;
-          target.selectionEnd = start + 2;
-        });
-      }
     }
   };
 
@@ -688,16 +658,23 @@ export function NoteThreadPane({
           )}
         </div>
       ) : (
-        <textarea
-          aria-label={gt`Note content`}
-          value={content}
-          onChange={(event) => handleContentChange(event.target.value)}
-          onBlur={() => void flushSave()}
-          onKeyDown={handleEditorKeyDown}
-          placeholder={gt`Write notes here…`}
-          spellCheck
-          className="min-h-0 w-full flex-1 resize-none bg-transparent px-4 py-3 font-mono text-sm leading-6 text-foreground placeholder:text-placeholder focus:outline-none"
-        />
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center">
+              <Spinner />
+            </div>
+          }
+        >
+          <NoteEditor
+            key={noteId}
+            initialText={content}
+            label={gt`Note content`}
+            placeholder={gt`Write notes here…`}
+            onChange={handleContentChange}
+            onBlur={() => void flushSave()}
+            onSave={() => void flushSave()}
+          />
+        </Suspense>
       )}
 
       {!loading && !notFound && !errorMessage ? (
