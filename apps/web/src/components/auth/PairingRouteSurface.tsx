@@ -96,8 +96,9 @@ export function PairingRouteSurface({
         description={
           auth.bootstrapMethods.includes("one-time-token") ? (
             <T>
-              On a device that is already connected, open Settings → Sharing & access and click
-              Create link: {/* Not a link: on this device it would only lead back here. */}
+              On a device that is already connected, open Settings → Sharing & access and, under
+              Authorized clients, click Create link:{" "}
+              {/* Not a link: on this device it would only lead back here. */}
               <span className="font-medium break-all text-foreground select-all">
                 <Var>{accessSettingsUrl}</Var>
               </span>
