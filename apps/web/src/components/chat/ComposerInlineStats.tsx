@@ -94,6 +94,10 @@ function readWindowStats(
   const usedPercent = Math.max(0, Math.min(100, 100 - left));
   const displayed = usageLimitDisplayPercent(left, showUsed);
   const elapsedFraction = computeElapsedFraction(window, now);
+  const timeLeftPercent =
+    elapsedFraction === null
+      ? null
+      : Math.round(Math.max(0, Math.min(100, (1 - elapsedFraction) * 100)));
   const projectedDelta =
     elapsedFraction === null
       ? null
@@ -112,7 +116,11 @@ function readWindowStats(
 
   const next = pool && nextPoolReset(pool, now);
   const resetsAt = "members" in window ? next?.member.window.resetsAt : window.resetsAt;
-  return { window, left, usedPercent, displayed, projectedDelta, tone, resetsAt };
+  return { window, left, timeLeftPercent, usedPercent, displayed, projectedDelta, tone, resetsAt };
+}
+
+function formatLeftWithTime(left: number, timeLeftPercent: number | null): string {
+  return timeLeftPercent !== null ? `${left}/${timeLeftPercent}%` : `${left}%`;
 }
 
 type UsageDisplayMode = "projected" | "left";
@@ -373,7 +381,7 @@ export function ComposerInlineStats({
               {usageTooltipContent}
               <span className="border-t border-border/60 pt-1 text-muted-foreground">
                 {displayMode === "projected"
-                  ? gt`Click to show % left`
+                  ? gt`Click to show % left / % time left`
                   : gt`Click to show end-of-period estimate`}
               </span>
             </div>
@@ -388,10 +396,10 @@ export function ComposerInlineStats({
             >
               {shortLabel}{" "}
               {displayMode === "left"
-                ? `${entry.stats.left}%`
+                ? formatLeftWithTime(entry.stats.left, entry.stats.timeLeftPercent)
                 : entry.stats.projectedDelta !== null
                   ? formatProjectedDelta(entry.stats.projectedDelta)
-                  : `${entry.stats.left}%`}
+                  : formatLeftWithTime(entry.stats.left, entry.stats.timeLeftPercent)}
             </span>
           ))}
         </SharedTooltipTrigger>
