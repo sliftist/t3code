@@ -938,15 +938,19 @@ function useSidebarLookups(excludedEnvironmentIds: ReadonlySet<EnvironmentId>) {
   );
   const projectDisplayNameByKey = new Map(
     projectGroups.flatMap((group) =>
-      group.memberProjectRefs.map((ref) => {
+      group.memberProjectRefs.flatMap((ref) => {
         const key = `${ref.environmentId}:${ref.projectId}` as const;
         const project = projectByKey.get(key);
+        // A thread without a project has no name to show for it.
+        if (project?.isScratch) return [];
         return [
-          key,
-          project && isSubfolderOfRepositoryGroup(group.projectKey, project)
-            ? project.title
-            : group.displayName,
-        ] as const;
+          [
+            key,
+            project && isSubfolderOfRepositoryGroup(group.projectKey, project)
+              ? project.title
+              : group.displayName,
+          ] as const,
+        ];
       }),
     ),
   );

@@ -7,7 +7,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { getMessages, msg, onLocaleChange } from "gt-react";
+import { getMessages, onLocaleChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
@@ -28,6 +28,7 @@ import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPrevie
 import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
+import { readWindowTitle } from "./windowTitle";
 import { isElectron } from "./env";
 import {
   subscribeComposerDraftModelReconciliation,
@@ -149,14 +150,23 @@ function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
 }
 
 /**
- * Names the open thread and its project in the window title, or the app when none is open.
+ * Names the open thread and its project in the window title, or the app when none is open. A name
+ * the user gave the window replaces all of it.
  * Screen readers read it on Alt+Tab, so it can lead with the thread and what it's doing.
  */
 function startDocumentTitle(router: AppRouter): void {
   const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
+  let windowName = readWindowTitle(router);
+  const writeWindowName = () => {
+    if (windowName === undefined || onGuestPage) return false;
+    if (document.title !== windowName) document.title = windowName;
+    return true;
+  };
   const write = async () => {
+    // Needs nothing that still loads, so a reloaded window has its name at once.
+    if (writeWindowName()) return;
     if (!isClientSettingsHydrated() || getClientSettings().broadcastMode) {
       if (document.title !== APP_DISPLAY_NAME) document.title = APP_DISPLAY_NAME;
       return;
@@ -164,6 +174,7 @@ function startDocumentTitle(router: AppRouter): void {
     const m = await getMessages();
     // GuestPage titles the tab after the shared thread.
     if (onGuestPage || getClientSettings().broadcastMode) return;
+    if (writeWindowName()) return;
     const thread =
       openThreadRef === null
         ? null
@@ -184,7 +195,7 @@ function startDocumentTitle(router: AppRouter): void {
         primaryServerVersion:
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
-      projectTitle: project?.isScratch ? m(msg("No project")) : (project?.title ?? null),
+      projectTitle: project?.isScratch ? null : (project?.title ?? null),
       threadTitle: thread?.title ?? null,
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
@@ -212,14 +223,17 @@ function startDocumentTitle(router: AppRouter): void {
   const updateOpenThread = () => {
     const next = readOpenThreadRef(router);
     const nextOnGuestPage = readOnGuestPage();
+    const nextWindowName = readWindowTitle(router);
     if (
       nextOnGuestPage === onGuestPage &&
+      nextWindowName === windowName &&
       (next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))
     ) {
       return;
     }
     openThreadRef = next;
     onGuestPage = nextOnGuestPage;
+    windowName = nextWindowName;
     watchOpenThread();
     write();
   };

@@ -141,11 +141,11 @@ export const ChatHeader = memo(function ChatHeader({
   const environmentMachine = useEnvironmentMachine(activeThreadEnvironmentId);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
-  const activeProjectName = activeProject
-    ? activeProject.isScratch
-      ? gt`No project`
-      : resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
-    : undefined;
+  // A thread without a project shows nothing in its place.
+  const activeProjectName =
+    activeProject && !activeProject.isScratch
+      ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
+      : undefined;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
@@ -326,25 +326,26 @@ export const ChatHeader = memo(function ChatHeader({
     !isServerThread && environmentLabel
       ? `${activeThreadEnvironmentId}:${activeProject?.id ?? ""}:${environmentLabel}`
       : null;
-  const projectParensContent = activeProject ? (
-    draftProjectFlashKey !== null ? (
-      <span
-        key={draftProjectFlashKey}
-        className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 -mx-1 animate-draft-project-flash"
-      >
-        <ProjectFavicon
-          project={activeProject}
-          fallbackProjects={iconFallbacks}
-          className="size-3 shrink-0"
-        />
-        <span className="truncate">({activeProjectName ?? ""})</span>
-      </span>
-    ) : (
-      <span className="inline-flex min-w-0 max-w-full items-center gap-1">
-        <span className="truncate">({activeProjectName ?? ""})</span>
-      </span>
-    )
-  ) : null;
+  const projectParensContent =
+    activeProject && activeProjectName !== undefined ? (
+      draftProjectFlashKey !== null ? (
+        <span
+          key={draftProjectFlashKey}
+          className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-md px-1 -mx-1 animate-draft-project-flash"
+        >
+          <ProjectFavicon
+            project={activeProject}
+            fallbackProjects={iconFallbacks}
+            className="size-3 shrink-0"
+          />
+          <span className="truncate">({activeProjectName ?? ""})</span>
+        </span>
+      ) : (
+        <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+          <span className="truncate">({activeProjectName ?? ""})</span>
+        </span>
+      )
+    ) : null;
   const projectParensNode =
     activeProject && projectParensContent ? (
       onNewThreadInProject === undefined ? (

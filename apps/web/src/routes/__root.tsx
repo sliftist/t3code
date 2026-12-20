@@ -56,6 +56,7 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useUiStateStore } from "../uiStateStore";
+import { parseWindowTitleParam } from "../windowTitle";
 import { configureClientTracing } from "../observability/clientTracing";
 import { resolveInitialServerAuthGateState } from "../environments/primary";
 import { GUEST_PAGE_PATH } from "../guestPage";
@@ -78,8 +79,15 @@ let hostedPairingPageOpened = false;
 export const Route = createRootRoute({
   validateSearch: (
     search: Record<string, unknown>,
-  ): { pin?: string | undefined; rows?: string | undefined; main?: string | undefined } => {
-    const validated: { pin?: string; rows?: string; main?: string } = {};
+  ): {
+    pin?: string | undefined;
+    rows?: string | undefined;
+    main?: string | undefined;
+    title?: string | undefined;
+  } => {
+    const validated: { pin?: string; rows?: string; main?: string; title?: string } = {};
+    const title = parseWindowTitleParam(search.title);
+    if (title !== undefined) validated.title = title;
     if (typeof search.pin === "string" && search.pin.length > 0) {
       validated.pin = search.pin;
     }
@@ -113,6 +121,9 @@ export const Route = createRootRoute({
         if (result.main !== "0") {
           delete result.main;
         }
+        const title = parseWindowTitleParam("title" in result ? result.title : search.title);
+        if (title === undefined) delete result.title;
+        else result.title = title;
         return result;
       },
     ],
