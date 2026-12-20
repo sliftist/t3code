@@ -2614,8 +2614,9 @@ function OpenCommandPaletteDialog(props: {
         currentProjectCwd: null,
       });
     const folders = recentFolderEntries(entries, query);
-    // Until the folders are known, a typed name may be one that is there.
-    const newName = homeFoldersQuery.isPending ? null : newFolderName(entries, query);
+    // Only offer creating a new folder when nothing in the folder matches what was typed.
+    const newName =
+      homeFoldersQuery.isPending || folders.length > 0 ? null : newFolderName(entries, query);
     return [
       ...(folders.length > 0
         ? [
@@ -3258,7 +3259,7 @@ function OpenCommandPaletteDialog(props: {
     browseAccessError === null &&
     query.trim().length > 0 &&
     !hasHighlightedBrowseItem &&
-    (hasTrailingPathSeparator(query) ? !browseResult : exactBrowseEntry === null);
+    (hasTrailingPathSeparator(query) ? !browseResult : visibleBrowseEntries.length === 0);
   const useMetaForMod = isMacPlatform(navigator.platform);
   const submitModifierLabel = useMetaForMod ? "\u2318" : "Ctrl";
   const submitActionLabel =
@@ -3427,6 +3428,17 @@ function OpenCommandPaletteDialog(props: {
 
     if (shouldSubmitBrowsePath) {
       event.preventDefault();
+      // When typing a partial folder name that matches existing folders, navigate to the first match
+      // instead of creating a new folder.
+      if (
+        !isPrimaryModifierPressed(event) &&
+        !hasTrailingPathSeparator(query) &&
+        visibleBrowseEntries.length > 0
+      ) {
+        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+        void browseTo(visibleBrowseEntries[0]!.name);
+        return;
+      }
       if (isCloneDestinationStep) {
         void submitAddProjectCloneFlow(resolvedAddProjectPath);
       } else {
@@ -3438,6 +3450,42 @@ function OpenCommandPaletteDialog(props: {
     if (event.shiftKey && (event.key === "Home" || event.key === "End")) {
       // Base UI's list navigation would cancel these; they extend the text selection.
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+      return;
+    }
+
+    if (
+      event.key === "Tab" &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229 &&
+      resultRows.itemValues.length > 0
+    ) {
+      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+      event.preventDefault();
+      const items = resultRows.itemValues;
+      const currentValue =
+        highlightedItemValue ?? (autoHighlightsFirstRow ? (items[0] ?? null) : null);
+      const currentIndex = currentValue !== null ? items.indexOf(currentValue) : -1;
+      const delta = event.shiftKey ? -1 : 1;
+      const nextIndex =
+        currentIndex === -1
+          ? event.shiftKey
+            ? items.length - 1
+            : 0
+          : (currentIndex + delta + items.length) % items.length;
+      const nextValue = items[nextIndex]!;
+      highlightClearedRef.current = false;
+      setHighlightedItemValue(nextValue);
+      if (threadSearchQuery.length > 0) {
+        setInteractedSearchQuery(threadSearchQuery);
+      }
+      scrollCommandPaletteRowIntoView(
+        resultListRef.current,
+        resultRows.rowIndexByItemIndex[nextIndex] ?? 0,
+        nextIndex === 0,
+      );
       return;
     }
 
