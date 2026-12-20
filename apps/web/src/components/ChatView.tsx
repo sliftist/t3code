@@ -70,6 +70,7 @@ import {
   hasActiveFamilySubagents,
 } from "./chat/threadSubagentsPanel.logic";
 import { subagentRequest } from "@t3tools/client-runtime/state/threads";
+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
@@ -3944,6 +3945,13 @@ export default function ChatView(props: ChatViewProps) {
         message.inputIntent === "queued_turn" &&
         !serverProjection?.messages.some((committed) => committed.id === message.id),
     );
+  // As in the sidebar: the thread is not done, but only other work it waits on still runs.
+  const threadListStatus =
+    activeThreadShell === null || activeThreadShell === undefined
+      ? null
+      : resolveThreadListStatus(activeThreadShell);
+  const waitingOn =
+    threadListStatus === "waiting" ? "work" : threadListStatus === "action" ? "user" : null;
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,
@@ -4657,6 +4665,7 @@ export default function ChatView(props: ChatViewProps) {
                                 onCompactContext={onComposerCompactContextStable}
                                 onSend={onComposerSendStable}
                                 hasQueuedTurns={hasQueuedTurns}
+                                waitingOn={waitingOn}
                                 onSteerNextQueuedMessage={steerNextQueuedMessageStable}
                                 captureDetachedSend={captureDetachedSend}
                                 onResume={onComposerResumeStable}

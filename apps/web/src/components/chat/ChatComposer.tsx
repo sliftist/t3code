@@ -609,6 +609,8 @@ export interface ChatComposerProps {
   ) => void;
   /** Messages sent before still wait for their turn. */
   hasQueuedTurns: boolean;
+  /** The thread is held by background work or a subagent, or by something only the user can do. */
+  waitingOn: "work" | "user" | null;
   onSteerNextQueuedMessage: () => boolean;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
@@ -796,6 +798,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onCompactContext,
     onSend,
     hasQueuedTurns,
+    waitingOn,
     onSteerNextQueuedMessage,
     captureDetachedSend,
     onResume,
@@ -1593,8 +1596,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // A question or an approval waits for the user, so the composer then answers instead.
   const answersAgent = isComposerApprovalState || activePendingProgress !== null;
   const showsQueued = hasQueuedTurns && !answersAgent;
+  const showsWaiting = waitingOn !== null && !answersAgent && !showsQueued;
   const showsRunning =
-    (phase === "running" || phase === "connecting") && !answersAgent && !showsQueued;
+    (phase === "running" || phase === "connecting") &&
+    !answersAgent &&
+    !showsQueued &&
+    !showsWaiting;
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
@@ -4987,11 +4994,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             data-chat-composer-surface="true"
             data-running={showsRunning ? "" : undefined}
             data-queued={showsQueued ? "" : undefined}
+            data-waiting={showsWaiting ? "" : undefined}
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
               "rounded-2xl transition-[background-color] duration-200",
               showsRunning && "bg-info/16 ring-1 ring-info/60 ring-inset",
               showsQueued && "bg-yellow-400/25 ring-1 ring-yellow-500/70 ring-inset",
+              showsWaiting && "bg-purple-500/18 ring-1 ring-purple-500/60 ring-inset",
               "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
               isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
               projectSelectionRequired ? "opacity-75" : null,
@@ -5230,11 +5239,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               ? gt`Enable a provider in Settings to send a message`
                               : showsQueued
                                 ? gt`Your queued messages have not run yet`
-                                : showsRunning
-                                  ? followUpBehavior === "queue"
-                                    ? gt`Running. Your message will be queued until it finishes`
-                                    : gt`Running. Your message goes to the agent while it works`
-                                  : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                                : showsWaiting
+                                  ? waitingOn === "user"
+                                    ? gt`Waiting for you to do something outside this thread`
+                                    : gt`Waiting for other work to finish. You can still send a message`
+                                  : showsRunning
+                                    ? followUpBehavior === "queue"
+                                      ? gt`Running. Your message will be queued until it finishes`
+                                      : gt`Running. Your message goes to the agent while it works`
+                                    : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
