@@ -19,6 +19,7 @@ import ProjectScriptsControl, { type ProjectScriptActionResult } from "../Projec
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import { NewPinnedThreadRow } from "./NewPinnedThreadRow";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
@@ -378,7 +379,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         };
         return (
           <>
-            {props.onToggleTerminal || props.onToggleRightPanel || splitPaneSlot !== null ? (
+            {props.onToggleTerminal || props.onToggleRightPanel || props.isServerThread ? (
               <div className="flex flex-col border-b border-border/60 p-1.5">
                 {splitPaneSlot !== null ? (
                   <div className="flex h-7 items-center gap-1 px-2 text-xs text-foreground">
@@ -407,6 +408,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                     </button>
                   </div>
                 ) : null}
+                {props.isServerThread ? <NewPinnedThreadRow threadRef={activeThreadRef} /> : null}
                 {props.onToggleTerminal ? (
                   <ThreadDetailsControl
                     size="xs"

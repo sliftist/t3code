@@ -592,6 +592,28 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
   });
 });
 
+export type LaunchEmptyThreadInput = Omit<CreateThreadInput, "branch" | "worktreePath">;
+
+/**
+ * A thread without a first message, in its project's folder. Unlike `createThread`, the server also
+ * gives one without a project a folder of its own.
+ */
+export const launchEmptyThread = Effect.fn("EnvironmentCommands.launchEmptyThread")(function* (
+  input: LaunchEmptyThreadInput,
+) {
+  return yield* request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
+    commandId: yield* allocateCommandId(input),
+    creationSource: input.creationSource ?? "web",
+    threadId: input.threadId,
+    projectId: input.projectId,
+    title: input.title,
+    modelSelection: input.modelSelection,
+    runtimeMode: input.runtimeMode,
+    interactionMode: input.interactionMode,
+    workspaceStrategy: { type: "root" },
+  });
+});
+
 function simpleThreadCommand(
   type:
     | "thread.archive"

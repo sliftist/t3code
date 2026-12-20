@@ -28,6 +28,7 @@ import {
   resolveGuestMessage,
   cancelQueuedRun,
   createThread,
+  launchEmptyThread,
   deleteThread,
   editQueuedRun,
   interruptThreadTurn,
@@ -258,6 +259,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
 
     create: threadCommand("create", createThread),
+    launchEmpty: threadCommand("launch-empty", launchEmptyThread),
     delete: threadCommand("delete", deleteThread),
     closeGuestShare: threadCommand("close-guest-share", closeGuestShare),
     resolveGuestMessage: threadCommand("resolve-guest-message", resolveGuestMessage),
