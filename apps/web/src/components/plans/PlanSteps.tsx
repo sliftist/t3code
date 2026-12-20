@@ -265,7 +265,7 @@ export function StepList({
   readonly onEdit: (target: PlanTextTarget) => void;
 }) {
   return (
-    <div className="flex flex-col">
+    <div className="@container flex flex-col">
       {steps.map((step, index) => (
         <StepRow
           key={step.name}
@@ -404,7 +404,12 @@ function StepRow({
             </span>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100">
+        <div
+          className={cn(
+            "flex shrink flex-wrap items-center justify-end gap-0.5 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100",
+            !removing && "max-w-16 @[22rem]:max-w-22 @[30rem]:max-w-none",
+          )}
+        >
           {removing ? (
             <>
               <Button
@@ -524,16 +529,15 @@ function StepAction({
   readonly children: React.ReactNode;
 }) {
   return (
-    <Button
+    <button
       type="button"
-      size="icon-xs"
-      variant="ghost"
       title={label}
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
+      className="grid size-5 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-3"
     >
       {children}
-    </Button>
+    </button>
   );
 }
