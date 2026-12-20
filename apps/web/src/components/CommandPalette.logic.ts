@@ -844,6 +844,34 @@ export function buildBrowseGroups(
   return [{ value: "directories", label: resolve(msg("Directories")), items }];
 }
 
+export const RECENT_FOLDER_LIMIT = 5;
+
+/** The folders changed last whose name contains what was typed, hidden ones only when asked for. */
+export function recentFolderEntries(
+  entries: ReadonlyArray<FilesystemBrowseEntry>,
+  query: string,
+): ReadonlyArray<FilesystemBrowseEntry> {
+  const typed = query.trim().toLowerCase();
+  return entries
+    .filter(
+      (entry) =>
+        (typed.startsWith(".") || !entry.name.startsWith(".")) &&
+        entry.name.toLowerCase().includes(typed),
+    )
+    .toSorted((left, right) => (right.changedAtMs ?? 0) - (left.changedAtMs ?? 0))
+    .slice(0, RECENT_FOLDER_LIMIT);
+}
+
+/** The name a new folder would get from what was typed, or null when it names none or one there. */
+export function newFolderName(
+  entries: ReadonlyArray<FilesystemBrowseEntry>,
+  query: string,
+): string | null {
+  const name = query.trim();
+  if (name === "" || name === "." || name === "..") return null;
+  return entries.some((entry) => entry.name === name) ? null : name;
+}
+
 export function filterPinnedBrowseEntries(input: {
   browseEntries: ReadonlyArray<FilesystemBrowseEntry>;
   filterQuery: string;

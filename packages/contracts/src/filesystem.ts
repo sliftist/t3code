@@ -30,12 +30,16 @@ export type FilesystemGetMetadataResult = typeof FilesystemGetMetadataResult.Typ
 export const FilesystemBrowseInput = Schema.Struct({
   partialPath: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH)),
   cwd: Schema.optional(NonBlankString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH))),
+  /** Also say when each folder last changed; an older server ignores it. */
+  includeChangedAt: Schema.optional(Schema.Boolean),
 });
 export type FilesystemBrowseInput = typeof FilesystemBrowseInput.Type;
 
 export const FilesystemBrowseEntry = Schema.Struct({
   name: Schema.NonEmptyString,
   fullPath: Schema.NonEmptyString,
+  /** When the folder was created or last changed, the later of the two, in ms since 1970. */
+  changedAtMs: Schema.optional(Schema.Number),
 });
 export type FilesystemBrowseEntry = typeof FilesystemBrowseEntry.Type;
 

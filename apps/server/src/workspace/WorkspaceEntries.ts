@@ -160,6 +160,9 @@ const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(fu
 
 // A link to an unresponsive network share must not hold up the local entries beside it.
 const SYMLINK_TARGET_STAT_TIMEOUT = Duration.seconds(1);
+// A folder can be a mount whose host is gone, so its times are waited for no longer than this.
+const FOLDER_TIMES_STAT_TIMEOUT = Duration.seconds(1);
+const FOLDER_TIMES_STAT_CONCURRENCY = 2;
 // A timed-out stat cannot be cancelled and keeps a libuv worker (4 by default) busy,
 // so cap target stats in flight to leave most of the pool to other fs work.
 const MAX_PENDING_SYMLINK_TARGET_STATS = 2;
@@ -186,6 +189,22 @@ export const make = Effect.gen(function* () {
       .finally(() => {
         pendingSymlinkTargetStats--;
       });
+  };
+  // Listings at the same time share a folder's stat, so a dead mount keeps one worker busy at most.
+  const pendingFolderTimes = new Map<string, Promise<number | null>>();
+  const folderChangedAtMs = (fullPath: string): Promise<number | null> => {
+    const pending = pendingFolderTimes.get(fullPath);
+    if (pending) return pending;
+    const changedAt = NodeFSP.stat(fullPath)
+      .then(
+        (stats) => Math.max(stats.mtimeMs, stats.birthtimeMs),
+        () => null,
+      )
+      .finally(() => {
+        pendingFolderTimes.delete(fullPath);
+      });
+    pendingFolderTimes.set(fullPath, changedAt);
+    return changedAt;
   };
   const vcsProcess = yield* VcsProcess.VcsProcess;
 
@@ -319,9 +338,22 @@ export const make = Effect.gen(function* () {
       }
 
       const compare = new Intl.Collator(undefined, { numeric: true }).compare;
+      const sortedEntries = entries.toSorted((left, right) => compare(left.name, right.name));
+      if (input.includeChangedAt !== true) return { parentPath, entries: sortedEntries };
       return {
         parentPath,
-        entries: entries.toSorted((left, right) => compare(left.name, right.name)),
+        entries: yield* Effect.forEach(
+          sortedEntries,
+          (entry) =>
+            Effect.promise(() => folderChangedAtMs(entry.fullPath)).pipe(
+              Effect.timeoutOption(FOLDER_TIMES_STAT_TIMEOUT),
+              Effect.map((changedAt) => {
+                const changedAtMs = Option.getOrNull(changedAt);
+                return changedAtMs === null ? entry : { ...entry, changedAtMs };
+              }),
+            ),
+          { concurrency: FOLDER_TIMES_STAT_CONCURRENCY },
+        ),
       };
     },
   );

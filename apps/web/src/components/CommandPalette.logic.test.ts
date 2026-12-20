@@ -11,6 +11,8 @@ import {
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   type CommandPaletteUiState,
+  newFolderName,
+  recentFolderEntries,
 } from "./CommandPalette.logic";
 
 describe("reduceCommandPaletteUiState", () => {
@@ -361,6 +363,43 @@ it.each(["#10839", "https://github.com/pingdotgg/t3code/pull/10839"])(
     ]);
   },
 );
+
+describe("recent folders", () => {
+  const folder = (name: string, changedAtMs?: number) => ({
+    name,
+    fullPath: `/home/me/${name}`,
+    ...(changedAtMs === undefined ? {} : { changedAtMs }),
+  });
+  const entries = [
+    folder(".cache", 99),
+    folder("app-one", 1),
+    folder("app-two", 6),
+    folder("b", 5),
+    folder("c", 4),
+    folder("d", 3),
+    folder("e", 2),
+    folder("no-time"),
+  ];
+  const names = (query: string) => recentFolderEntries(entries, query).map((entry) => entry.name);
+
+  it("shows the five changed last, without hidden ones", () => {
+    expect(names("")).toEqual(["app-two", "b", "c", "d", "e"]);
+  });
+
+  it("searches every folder, not only the ones shown first", () => {
+    expect(names(" APP ")).toEqual(["app-two", "app-one"]);
+    expect(names("no-")).toEqual(["no-time"]);
+    expect(names(".ca")).toEqual([".cache"]);
+  });
+
+  it("offers a new folder only for a name that is not there", () => {
+    expect(newFolderName(entries, " new app ")).toBe("new app");
+    expect(newFolderName(entries, "app")).toBe("app");
+    expect(newFolderName(entries, "app-one")).toBeNull();
+    expect(newFolderName(entries, "  ")).toBeNull();
+    expect(newFolderName(entries, "..")).toBeNull();
+  });
+});
 
 describe("command palette search return", () => {
   const picker = { addonIcon: null, groups: [] };

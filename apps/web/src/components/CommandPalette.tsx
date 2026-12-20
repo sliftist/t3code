@@ -232,6 +232,8 @@ import {
   filterCommandPaletteGroups,
   buildNestedSearchItems,
   filterPinnedBrowseEntries,
+  newFolderName,
+  recentFolderEntries,
   getCommandPaletteInputPlaceholder,
   getCommandPaletteMode,
   ITEM_ICON_CLASS,
@@ -311,9 +313,11 @@ import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { formatRelativeTimeLabel } from "../timestampFormat";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
+const HOME_FOLDER_PATH = "~/";
 const NEW_THREAD_IN_GROUP = "projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
@@ -1008,6 +1012,25 @@ function OpenCommandPaletteDialog(props: {
       : null,
   );
   const browseResult = browseQuery.data;
+  // The steps that choose what to add also offer the machine's home folders.
+  const addProjectStep = currentView?.groups[0]?.value ?? "";
+  const offersHomeFolders =
+    browseEnvironmentId !== null &&
+    workspaceFolder === null &&
+    addProjectCloneFlow === null &&
+    newProjectFlow === null &&
+    !isBrowsing &&
+    (addProjectStep === ADD_PROJECT_ENTRY_GROUP ||
+      addProjectStep === "environments" ||
+      addProjectStep.startsWith("sources:"));
+  const homeFoldersQuery = useEnvironmentQuery(
+    browseAccess.canReadFiles && offersHomeFolders
+      ? filesystemEnvironment.browse({
+          environmentId: browseEnvironmentId,
+          input: { partialPath: HOME_FOLDER_PATH, includeChangedAt: true },
+        })
+      : null,
+  );
   const isBrowsePending = hasBrowseTarget && (browseAccess.isPending || browseQuery.isPending);
   const browseAccessError =
     hasBrowseTarget && !browseAccess.isPending && !browseAccess.canReadFiles
@@ -2269,7 +2292,8 @@ function OpenCommandPaletteDialog(props: {
       activeGroups,
       query: deferredQuery,
       isInSubmenu: currentView !== null,
-      ...(deferredQuery.trim().length > 0
+      // With home folders on offer, what matches nothing names a new folder, not a command.
+      ...(deferredQuery.trim().length > 0 && !offersHomeFolders
         ? {
             allOptions: {
               rootGroups,
@@ -2562,6 +2586,75 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     closeProjectView();
+  };
+
+  const homeFolderGroups = (): CommandPaletteView["groups"] => {
+    if (browseEnvironmentId === null) return [];
+    const entries = homeFoldersQuery.data?.entries ?? EMPTY_BROWSE_ENTRIES;
+    const machine =
+      environments.length > 1
+        ? environments.find((entry) => entry.environmentId === browseEnvironmentId)?.label
+        : undefined;
+    const addHomeFolder = (rawCwd: string) =>
+      handleAddProjectForEnvironment({
+        environmentId: browseEnvironmentId,
+        rawCwd,
+        platform: browseEnvironmentPlatform,
+        currentProjectCwd: null,
+      });
+    const folders = recentFolderEntries(entries, query);
+    // Until the folders are known, a typed name may be one that is there.
+    const newName = homeFoldersQuery.isPending ? null : newFolderName(entries, query);
+    return [
+      ...(folders.length > 0
+        ? [
+            {
+              value: "home-folders",
+              label:
+                machine === undefined ? gt`Recent folders` : gt`Recent folders on ${{ machine }}`,
+              items: folders.map((entry): CommandPaletteActionItem => ({
+                kind: "action",
+                value: `home-folder:${entry.fullPath}`,
+                searchTerms: [entry.name],
+                title: entry.name,
+                description: `${HOME_FOLDER_PATH}${entry.name}`,
+                icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+                ...(entry.changedAtMs === undefined
+                  ? {}
+                  : {
+                      timestamp: formatRelativeTimeLabel(
+                        new Date(entry.changedAtMs).toISOString(),
+                        undefined,
+                        messages,
+                      ),
+                    }),
+                keepOpen: true,
+                run: () => addHomeFolder(entry.fullPath),
+              })),
+            },
+          ]
+        : []),
+      ...(newName === null
+        ? []
+        : [
+            {
+              value: "new-home-folder",
+              label: machine === undefined ? gt`New folder` : gt`New folder on ${{ machine }}`,
+              items: [
+                {
+                  kind: "action" as const,
+                  value: "new-home-folder:create",
+                  searchTerms: [newName],
+                  title: gt`Create folder “${{ name: newName }}”`,
+                  description: `${HOME_FOLDER_PATH}${newName}`,
+                  icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
+                  keepOpen: true,
+                  run: () => addHomeFolder(`${HOME_FOLDER_PATH}${newName}`),
+                },
+              ],
+            },
+          ]),
+    ];
   };
 
   const submitBrowseFolder = async (
@@ -3108,6 +3201,8 @@ function OpenCommandPaletteDialog(props: {
     displayedGroups = relativePathNeedsActiveProject ? [] : cloneDestinationBrowseGroups;
   } else if (isBrowsing || workspaceFolder !== null) {
     displayedGroups = isBrowsing && !relativePathNeedsActiveProject ? browseGroups : [];
+  } else if (offersHomeFolders) {
+    displayedGroups = [...homeFolderGroups(), ...filteredGroups];
   }
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =

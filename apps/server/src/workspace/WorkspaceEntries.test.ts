@@ -888,6 +888,28 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       }),
     );
 
+    it.effect("says when each folder last changed only when asked", () =>
+      Effect.gen(function* () {
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-browse-times-" });
+        yield* writeTextFile(cwd, "older/a.txt", "");
+        yield* writeTextFile(cwd, "newer/a.txt", "");
+        const later = new Date("2100-01-01T00:00:00.000Z");
+        yield* fileSystem.utimes(path.join(cwd, "newer"), later, later);
+        const partialPath = yield* appendSeparator(cwd);
+
+        const plain = yield* workspaceEntries.browse({ partialPath });
+        const timed = yield* workspaceEntries.browse({ partialPath, includeChangedAt: true });
+
+        expect(plain.entries.every((entry) => !("changedAtMs" in entry))).toBe(true);
+        expect(timed.entries.map((entry) => entry.name)).toEqual(["newer", "older"]);
+        expect(timed.entries[0]?.changedAtMs).toBe(later.getTime());
+        expect(timed.entries[1]?.changedAtMs).toBeLessThan(later.getTime());
+      }),
+    );
+
     it.effect("lists symlinks to directories under their link path", () =>
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
