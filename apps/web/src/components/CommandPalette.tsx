@@ -48,6 +48,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
   type DesktopWslState,
@@ -125,7 +126,11 @@ import {
   copyPromptLink,
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
-import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
+import {
+  updateClientSettings,
+  useClientSettings,
+  useUpdateEnvironmentSettings,
+} from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
@@ -889,6 +894,8 @@ function OpenCommandPaletteDialog(props: {
     addProjectEnvironmentId ??
     defaultAddProjectEnvironmentId;
   const canCreateProject = useEnvironmentScope(browseEnvironmentId, AuthOrchestrationOperateScope);
+  const canWriteBrowseSettings = useEnvironmentScope(browseEnvironmentId, AuthSettingsWriteScope);
+  const updateBrowseEnvironmentSettings = useUpdateEnvironmentSettings(browseEnvironmentId);
   const browseEnvironment =
     environments.find((environment) => environment.environmentId === browseEnvironmentId) ?? null;
   const browseEnvironmentIsDesktopLocal =
@@ -1342,9 +1349,13 @@ function OpenCommandPaletteDialog(props: {
     });
   };
 
-  const newProjectsRootFor = (environmentId: EnvironmentId | null): string | null =>
-    environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
-      ?.newProjectsRoot ?? null;
+  const newProjectsRootFor = (environmentId: EnvironmentId | null): string | null => {
+    const config = environments.find(
+      (environment) => environment.environmentId === environmentId,
+    )?.serverConfig;
+    const customBase = config?.settings.addProjectBaseDirectory.trim();
+    return customBase ? customBase : (config?.newProjectsRoot ?? null);
+  };
 
   const offeredProvidersFor = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
@@ -3879,6 +3890,76 @@ function OpenCommandPaletteDialog(props: {
           {workspaceFolderError}
         </div>
       ) : null}
+      {isBrowsing &&
+      workspaceFolder === null &&
+      !isRemoteProjectCloneFlow &&
+      browseEnvironmentId !== null &&
+      canWriteBrowseSettings
+        ? (() => {
+            const currentDefault =
+              browseEnvironment?.serverConfig?.settings.addProjectBaseDirectory.trim() ?? "";
+            const activeFolder = (browseResult?.parentPath ?? browseDirectoryPath).trim();
+            const normalize = (value: string) => value.replace(/[\\/]+$/, "");
+            const isCurrentDefault =
+              currentDefault.length > 0 &&
+              activeFolder.length > 0 &&
+              normalize(activeFolder) === normalize(currentDefault);
+            return (
+              <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs">
+                <span className="min-w-0 truncate text-muted-foreground">
+                  {gt`Default folder: ${{ path: currentDefault || "~/" }}`}
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {activeFolder.length > 0 && !isCurrentDefault ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        updateBrowseEnvironmentSettings(
+                          { addProjectBaseDirectory: activeFolder },
+                          {
+                            onSaved: () =>
+                              toastManager.add({
+                                type: "success",
+                                title: gt`Default folder updated`,
+                                description: activeFolder,
+                              }),
+                          },
+                        );
+                      }}
+                    >
+                      <T>Use this folder as default</T>
+                    </Button>
+                  ) : null}
+                  {currentDefault.length > 0 ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        updateBrowseEnvironmentSettings(
+                          { addProjectBaseDirectory: "" },
+                          {
+                            onSaved: () =>
+                              toastManager.add({
+                                type: "success",
+                                title: gt`Default folder reset to ~/`,
+                              }),
+                          },
+                        );
+                      }}
+                    >
+                      <T>Reset</T>
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            );
+          })()
+        : null}
       {browseAccessError ? (
         <div role="alert" className="px-4 py-3 text-sm text-muted-foreground">
           {browseAccessError}
