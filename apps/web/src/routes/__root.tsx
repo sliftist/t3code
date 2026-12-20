@@ -61,6 +61,7 @@ import { configureClientTracing } from "../observability/clientTracing";
 import { resolveInitialServerAuthGateState } from "../environments/primary";
 import { GUEST_PAGE_PATH } from "../guestPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
+import { readDeviceInvite } from "../lib/deviceInvite";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useAtomValue } from "@effect/atom-react";
@@ -75,6 +76,8 @@ import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
 // Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
 // page must stay on its result instead of falling through to the hosted app.
 let hostedPairingPageOpened = false;
+// The same for a device code, whose codes also leave the address once they are used.
+let deviceInvitePageOpened = false;
 
 export const Route = createRootRoute({
   validateSearch: (
@@ -129,13 +132,28 @@ export const Route = createRootRoute({
     ],
   },
   beforeLoad: async ({ location }) => {
-    if (location.pathname !== "/pair") hostedPairingPageOpened = false;
+    if (location.pathname !== "/pair") {
+      hostedPairingPageOpened = false;
+      deviceInvitePageOpened = false;
+    }
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
     // not trigger pairing or an environment connection.
     if (location.pathname === GUEST_PAGE_PATH) {
       return {
         authGateState: {
           status: "guest",
+        } as const,
+      };
+    }
+
+    if (
+      location.pathname === "/pair" &&
+      (deviceInvitePageOpened || readDeviceInvite(new URL(window.location.href)).length > 0)
+    ) {
+      deviceInvitePageOpened = true;
+      return {
+        authGateState: {
+          status: "device-invite",
         } as const,
       };
     }

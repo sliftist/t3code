@@ -158,6 +158,7 @@ import {
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
+import { ConnectDeviceSection } from "./ConnectDeviceSection";
 import {
   type ConnectDeviceRevokeRequest,
   RevokeConnectDeviceDialog,
@@ -266,7 +267,12 @@ function AccessSettings() {
       key={accessEnvironmentId ?? "none"}
       view="access"
       accessEnvironmentId={accessEnvironmentId}
-      accessEnvironmentPicker={picker}
+      accessEnvironmentPicker={
+        <>
+          <ConnectDeviceSection />
+          {picker}
+        </>
+      }
     />
   );
 }

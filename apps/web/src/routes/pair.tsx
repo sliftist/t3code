@@ -1,5 +1,6 @@
 import { createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 
+import { DeviceInviteSurface } from "../components/auth/DeviceInviteSurface";
 import {
   HostedPairingRouteSurface,
   PairingPendingSurface,
@@ -9,7 +10,7 @@ import {
 export const Route = createFileRoute("/pair")({
   beforeLoad: async ({ context }) => {
     const { authGateState } = context;
-    if (authGateState.status === "hosted-pairing") {
+    if (authGateState.status === "hosted-pairing" || authGateState.status === "device-invite") {
       return {
         authGateState,
       };
@@ -40,6 +41,9 @@ function PairRouteView() {
 
   if (authGateState.status === "hosted-pairing") {
     return <HostedPairingRouteSurface />;
+  }
+  if (authGateState.status === "device-invite") {
+    return <DeviceInviteSurface />;
   }
 
   return (
