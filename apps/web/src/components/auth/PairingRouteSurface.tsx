@@ -17,7 +17,6 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { MessageResolver } from "../../i18n/messages";
 
 export function PairingPendingSurface() {
   const gt = useGT();
@@ -47,6 +46,7 @@ export function PairingRouteSurface({
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const autoSubmitAttemptedRef = useRef(false);
+  const accessSettingsUrl = `${window.location.origin}/settings/access`;
 
   const submitCredential = async (nextCredential: string) => {
     setIsSubmitting(true);
@@ -92,8 +92,20 @@ export function PairingRouteSurface({
   return (
     <StandalonePage>
       <StandalonePageHeader
-        title={gt`Pair with this environment`}
-        description={describeAuthGate(auth.bootstrapMethods, messages)}
+        title={gt`Enter a pairing token`}
+        description={
+          auth.bootstrapMethods.includes("one-time-token") ? (
+            <T>
+              On a device that is already connected, open Settings → Sharing & access and click
+              Create link: {/* Not a link: on this device it would only lead back here. */}
+              <span className="font-medium break-all text-foreground select-all">
+                <Var>{accessSettingsUrl}</Var>
+              </span>
+            </T>
+          ) : (
+            gt`Open T3 Code in the desktop app on that computer instead.`
+          )
+        }
       />
 
       <form className="mt-6 space-y-4" onSubmit={(event) => void handleSubmit(event)}>
@@ -109,7 +121,7 @@ export function PairingRouteSurface({
             disabled={isSubmitting}
             nativeInput
             onChange={(event) => setCredential(event.currentTarget.value)}
-            placeholder={gt`Paste a one-time token or pairing secret`}
+            placeholder={gt`Paste it here`}
             spellCheck={false}
             data-broadcast-field
             value={credential}
@@ -136,10 +148,6 @@ export function PairingRouteSurface({
           </Button>
         </div>
       </form>
-
-      <div className="mt-6 rounded-lg border border-border/70 bg-background/55 px-3 py-3 text-xs leading-relaxed text-muted-foreground">
-        {describeSupportedMethods(auth.bootstrapMethods, messages)}
-      </div>
     </StandalonePage>
   );
 }
@@ -304,47 +312,4 @@ function errorMessageFromUnknown(error: unknown, m: M): string {
   }
 
   return m(msg("Authentication failed."));
-}
-
-function describeAuthGate(
-  bootstrapMethods: ReadonlyArray<string>,
-  resolve: MessageResolver,
-): string {
-  if (bootstrapMethods.includes("desktop-bootstrap")) {
-    return resolve(
-      msg("This environment expects a trusted pairing credential before the app can connect."),
-    );
-  }
-
-  return resolve(msg("Enter a pairing token to start a session with this environment."));
-}
-
-function describeSupportedMethods(
-  bootstrapMethods: ReadonlyArray<string>,
-  resolve: MessageResolver,
-): string {
-  if (
-    bootstrapMethods.includes("desktop-bootstrap") &&
-    bootstrapMethods.includes("one-time-token")
-  ) {
-    return resolve(
-      msg(
-        "Desktop-managed pairing and one-time pairing tokens are both accepted for this environment.",
-      ),
-    );
-  }
-
-  if (bootstrapMethods.includes("desktop-bootstrap")) {
-    return resolve(
-      msg(
-        "This environment is desktop-managed. Open it from the desktop app or paste a bootstrap credential if one was issued explicitly.",
-      ),
-    );
-  }
-
-  return resolve(
-    msg(
-      "This environment accepts one-time pairing tokens. Pairing links can open this page directly, or you can paste the token here.",
-    ),
-  );
 }
