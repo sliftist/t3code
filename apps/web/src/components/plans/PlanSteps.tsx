@@ -33,6 +33,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
+import type { PlanTextTarget } from "./PlanTextEditor";
 
 const MINUTE = 60_000;
 
@@ -151,7 +152,7 @@ export function ThreadChip({
   );
 }
 
-type Texts = Readonly<Partial<Record<"name" | "description" | "notes" | "result", string>>>;
+type Texts = Readonly<Partial<Record<"name" | "description" | "result", string>>>;
 
 /** A form for the texts given in `initial`; it stays open with the reason when saving is refused. */
 export function TextsForm<Given extends Texts>({
@@ -170,7 +171,6 @@ export function TextsForm<Given extends Texts>({
   const labels = {
     name: gt`Name`,
     description: gt`Description`,
-    notes: gt`Notes`,
     result: gt`Result`,
   };
   const save = () => {
@@ -195,7 +195,7 @@ export function TextsForm<Given extends Texts>({
         else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) save();
       }}
     >
-      {(["name", "description", "notes", "result"] as const).map((field, index) =>
+      {(["name", "description", "result"] as const).map((field, index) =>
         texts[field] === undefined ? null : field === "name" ? (
           <Input
             key={field}
@@ -245,10 +245,12 @@ export function StepList({
   plan,
   steps,
   under,
+  onEdit,
 }: {
   readonly plan: SharedPlan;
   readonly steps: readonly SharedPlanStep[];
   readonly under?: string;
+  readonly onEdit: (target: PlanTextTarget) => void;
 }) {
   return (
     <div className="flex flex-col">
@@ -260,46 +262,31 @@ export function StepList({
           isTop={under === undefined}
           previous={steps[index - 1]?.name}
           next={steps[index + 1]?.name}
+          onEdit={onEdit}
         />
       ))}
-      {under === undefined ? <AddStep plan={plan} /> : null}
+      {under === undefined ? (
+        <div className="pt-2">
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => onEdit({ kind: "insert" })}
+          >
+            <PlusIcon aria-hidden />
+            <T>Add steps</T>
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function AddStep({ plan }: { readonly plan: SharedPlan }) {
-  const [open, setOpen] = useState(false);
-  if (open) return <NewStepForm plan={plan} where={{}} onClose={() => setOpen(false)} />;
-  return (
-    <div className="pt-2">
-      <Button type="button" size="xs" variant="outline" onClick={() => setOpen(true)}>
-        <PlusIcon aria-hidden />
-        <T>Add step</T>
-      </Button>
-    </div>
+export const countFinished = (steps: readonly SharedPlanStep[]): number =>
+  steps.reduce(
+    (count, step) => count + (step.finished === undefined ? 0 : 1) + countFinished(step.steps),
+    0,
   );
-}
-
-function NewStepForm({
-  plan,
-  where,
-  onClose,
-}: {
-  readonly plan: SharedPlan;
-  readonly where: Pick<SharedPlanChange, "under" | "before">;
-  readonly onClose: () => void;
-}) {
-  return (
-    <TextsForm
-      initial={{ name: "", description: "" }}
-      onCancel={onClose}
-      onSave={async (texts) => {
-        await changeSharedPlan({ action: "add_step", plan: plan.id, ...where, ...texts });
-        onClose();
-      }}
-    />
-  );
-}
 
 const countSteps = (steps: readonly SharedPlanStep[]): number =>
   steps.reduce((count, step) => count + 1 + countSteps(step.steps), 0);
@@ -310,15 +297,17 @@ function StepRow({
   isTop,
   previous,
   next,
+  onEdit,
 }: {
   readonly plan: SharedPlan;
   readonly step: SharedPlanStep;
   readonly isTop: boolean;
   readonly previous: string | undefined;
   readonly next: string | undefined;
+  readonly onEdit: (target: PlanTextTarget) => void;
 }) {
   const gt = useGT();
-  const [form, setForm] = useState<"edit" | "under" | "before" | "finish" | null>(null);
+  const [finishing, setFinishing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [folded, setFolded] = useState<boolean | null>(null);
   const done = step.finished !== undefined;
@@ -329,7 +318,6 @@ function StepRow({
   const bars = plan.progress.filter((bar) => bar.steps.includes(step.name));
   const change = (fields: Omit<SharedPlanChange, "plan" | "step">) =>
     report(changeSharedPlan({ ...fields, plan: plan.id, step: step.name }));
-  const close = () => setForm(null);
 
   return (
     <div
@@ -339,9 +327,6 @@ function StepRow({
         isTop && "border-b border-b-border/50",
       )}
     >
-      {form === "before" ? (
-        <NewStepForm plan={plan} where={{ before: step.name }} onClose={close} />
-      ) : null}
       <div className="group/row flex min-w-0 items-start gap-1.5">
         <button
           type="button"
@@ -417,7 +402,10 @@ function StepRow({
             </>
           ) : (
             <>
-              <StepAction label={gt`Edit`} onClick={() => setForm("edit")}>
+              <StepAction
+                label={gt`Edit as text, with all steps under it`}
+                onClick={() => onEdit({ kind: "step", step })}
+              >
                 <PencilIcon aria-hidden />
               </StepAction>
               {done ? (
@@ -425,7 +413,7 @@ function StepRow({
                   <RotateCcwIcon aria-hidden />
                 </StepAction>
               ) : (
-                <StepAction label={gt`Mark as done`} onClick={() => setForm("finish")}>
+                <StepAction label={gt`Mark as done`} onClick={() => setFinishing(true)}>
                   <CheckIcon aria-hidden />
                 </StepAction>
               )}
@@ -445,10 +433,16 @@ function StepRow({
               >
                 <ArrowDownIcon aria-hidden />
               </StepAction>
-              <StepAction label={gt`Add a step before this`} onClick={() => setForm("before")}>
+              <StepAction
+                label={gt`Add steps before this`}
+                onClick={() => onEdit({ kind: "insert", before: step.name })}
+              >
                 <PlusIcon aria-hidden />
               </StepAction>
-              <StepAction label={gt`Add a step under this`} onClick={() => setForm("under")}>
+              <StepAction
+                label={gt`Add steps under this`}
+                onClick={() => onEdit({ kind: "insert", under: step.name })}
+              >
                 <CornerDownRightIcon aria-hidden />
               </StepAction>
               <StepAction label={gt`Remove`} onClick={() => setRemoving(true)}>
@@ -459,36 +453,17 @@ function StepRow({
         </div>
       </div>
       <div className="flex flex-col gap-1.5 pl-6">
-        {form === "edit" ? (
-          <TextsForm
-            initial={{
-              name: step.name,
-              description: step.description,
-              notes: step.notes ?? "",
-              ...(step.result === undefined ? {} : { result: step.result }),
-            }}
-            onCancel={close}
-            onSave={async (texts) => {
-              await changeSharedPlan({
-                action: "edit_step",
-                plan: plan.id,
-                step: step.name,
-                ...texts,
-              });
-              close();
-            }}
-          />
-        ) : isFolded ? null : (
+        {isFolded ? null : (
           <>
             <PlanText text={step.description} />
             <PlanText text={step.notes} tone="notes" />
             <PlanText text={step.result} tone="result" />
           </>
         )}
-        {form === "finish" ? (
+        {finishing ? (
           <TextsForm
             initial={{ result: step.result ?? "" }}
-            onCancel={close}
+            onCancel={() => setFinishing(false)}
             onSave={async ({ result }) => {
               await changeSharedPlan({
                 action: "finish_step",
@@ -496,7 +471,7 @@ function StepRow({
                 step: step.name,
                 result,
               });
-              close();
+              setFinishing(false);
             }}
           />
         ) : null}
@@ -504,11 +479,8 @@ function StepRow({
           <ProgressBar key={bar.title} bar={bar} />
         ))}
         {isFolded || step.steps.length === 0 ? null : (
-          <StepList plan={plan} steps={step.steps} under={step.name} />
+          <StepList plan={plan} steps={step.steps} under={step.name} onEdit={onEdit} />
         )}
-        {form === "under" ? (
-          <NewStepForm plan={plan} where={{ under: step.name }} onClose={close} />
-        ) : null}
       </div>
     </div>
   );

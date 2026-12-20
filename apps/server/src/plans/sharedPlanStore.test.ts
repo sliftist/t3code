@@ -92,6 +92,32 @@ describe("shared plans", () => {
     expect((await readSharedPlan(plan)).steps[0]?.finished).toBeUndefined();
   });
 
+  it("lets the user edit the plan as text without touching claims", async () => {
+    await changeSharedPlan({ action: "claim", plan, step: "A" }, first);
+    await changeSharedPlan({ action: "claim", plan, step: "B" }, second);
+    const originalText = "desc: d\n\nA\n    A1\nB\n";
+    const edit = { action: "edit_text", plan, originalText } as const;
+    const renamed = await changeSharedPlan({ ...edit, text: "desc: d\n\nA2\n    A1\n    B" }, user);
+    expect(renamed?.steps).toMatchObject([
+      { name: "A2", claim: { title: "First" }, steps: [{ name: "A1" }, { name: "B" }] },
+    ]);
+    expect(renamed?.steps[0]?.steps[1]?.claim).toBeUndefined();
+    await expect(changeSharedPlan({ ...edit, text: "" }, first)).rejects.toThrow("Only the user");
+  });
+
+  it("cleans up finished steps at every level, with their progress", async () => {
+    await changeSharedPlan({ action: "add_step", plan, name: "A2", under: "A" }, user);
+    await changeSharedPlan({ action: "set_progress", plan, title: "p", steps: ["A1"] }, user);
+    await changeSharedPlan({ action: "set_progress", plan, title: "all" }, user);
+    for (const step of ["A1", "B"]) {
+      await changeSharedPlan({ action: "finish_step", plan, step, result: "r" }, user);
+    }
+    const cleaned = await changeSharedPlan({ action: "remove_finished", plan }, user);
+    expect(cleaned?.steps).toMatchObject([{ name: "A", steps: [{ name: "A2" }] }]);
+    expect(cleaned?.steps).toHaveLength(1);
+    expect(cleaned?.progress.map((bar) => bar.title)).toEqual(["all"]);
+  });
+
   it("changes nothing when it refuses, and its revision only with a change", async () => {
     const before = await sharedPlansRevision();
     await expect(

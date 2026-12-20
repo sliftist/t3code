@@ -1,7 +1,14 @@
 import { useNavigate } from "@tanstack/react-router";
 import type { SharedPlan } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { ChevronLeftIcon, ListChecksIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import {
+  BrushCleaningIcon,
+  ChevronLeftIcon,
+  ListChecksIcon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { changeSharedPlan, useSharedPlans } from "../../lib/sharedPlansApi";
@@ -10,7 +17,16 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { PlanPaneHeader } from "./PlanPaneHeader";
-import { agoText, PlanText, ProgressBar, StepList, TextsForm, ThreadChip } from "./PlanSteps";
+import {
+  agoText,
+  countFinished,
+  PlanText,
+  ProgressBar,
+  StepList,
+  TextsForm,
+  ThreadChip,
+} from "./PlanSteps";
+import { PlanTextEditor, type PlanTextTarget } from "./PlanTextEditor";
 
 /** A shared plan, or with `PLAN_LIST_PANE_ID` the list of them, as a pane or a page. */
 export function PlanPane({
@@ -56,18 +72,20 @@ export function PlanPane({
           {error}
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-sm">
-        {!loaded ? (
-          <Spinner />
-        ) : isList ? (
-          <PlanList plans={plans} onOpen={open} />
-        ) : plan === undefined ? (
-          <p className="text-muted-foreground">
-            <T>There is no such plan any more.</T>
-          </p>
-        ) : (
-          <PlanView key={plan.id} plan={plan} onDeleted={() => open(PLAN_LIST_PANE_ID)} />
-        )}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-sm">
+          {!loaded ? (
+            <Spinner />
+          ) : isList ? (
+            <PlanList plans={plans} onOpen={open} />
+          ) : plan === undefined ? (
+            <p className="text-muted-foreground">
+              <T>There is no such plan any more.</T>
+            </p>
+          ) : (
+            <PlanView key={plan.id} plan={plan} onDeleted={() => open(PLAN_LIST_PANE_ID)} />
+          )}
+        </div>
       </div>
     </div>
   );
@@ -134,9 +152,19 @@ function PlanView({
   readonly plan: SharedPlan;
   readonly onDeleted: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const gt = useGT();
+  const [editing, setEditing] = useState<PlanTextTarget | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
+  const finished = countFinished(plan.steps);
   const loose = plan.progress.filter((bar) => bar.steps.length === 0);
+
+  const cleanUp = () => {
+    setCleaning(false);
+    void changeSharedPlan({ action: "remove_finished", plan: plan.id }).catch((error: unknown) =>
+      toastManager.add({ type: "error", title: String(error) }),
+    );
+  };
 
   const remove = () => {
     void changeSharedPlan({ action: "delete_plan", plan: plan.id }).then(
@@ -147,61 +175,69 @@ function PlanView({
 
   return (
     <div className="flex flex-col gap-3">
-      {editing ? (
-        <TextsForm
-          initial={{
-            name: plan.name,
-            description: plan.description,
-            notes: plan.notes ?? "",
-          }}
-          onCancel={() => setEditing(false)}
-          onSave={async (texts) => {
-            await changeSharedPlan({ action: "edit_plan", plan: plan.id, ...texts });
-            setEditing(false);
-          }}
-        />
-      ) : (
-        <div className="flex flex-col gap-1.5">
-          <PlanText text={plan.description} />
-          <PlanText text={plan.notes} tone="notes" />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="xs" variant="outline" onClick={() => setEditing(true)}>
-              <PencilIcon aria-hidden />
-              <T>Edit plan</T>
-            </Button>
-            {deleting ? (
-              <>
-                <Button type="button" size="xs" variant="destructive" onClick={remove}>
-                  <T>Delete for everyone</T>
-                </Button>
-                <Button type="button" size="xs" variant="ghost" onClick={() => setDeleting(false)}>
-                  <T>Cancel</T>
-                </Button>
-              </>
-            ) : (
-              <Button type="button" size="xs" variant="ghost" onClick={() => setDeleting(true)}>
-                <Trash2Icon aria-hidden />
-                <T>Delete</T>
-              </Button>
-            )}
-            {plan.threads.map((thread) => (
-              <ThreadChip
-                key={`${thread.environmentId}:${thread.threadId}`}
-                thread={thread}
-                onRemove={() =>
-                  void changeSharedPlan({ action: "detach", plan: plan.id }, thread).catch(
-                    (error: unknown) => toastManager.add({ type: "error", title: String(error) }),
-                  )
-                }
-              />
-            ))}
-          </div>
-        </div>
+      {editing === null ? null : (
+        <PlanTextEditor plan={plan} target={editing} onClose={() => setEditing(null)} />
       )}
+      <div className="flex flex-col gap-1.5">
+        <PlanText text={plan.description} />
+        <PlanText text={plan.notes} tone="notes" />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            onClick={() => setEditing({ kind: "plan" })}
+          >
+            <PencilIcon aria-hidden />
+            <T>Edit plan</T>
+          </Button>
+          {finished === 0 ? null : cleaning ? (
+            <>
+              <Button type="button" size="xs" variant="destructive" onClick={cleanUp}>
+                {gt`Delete ${{ count: finished }} finished steps`}
+              </Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setCleaning(false)}>
+                <T>Cancel</T>
+              </Button>
+            </>
+          ) : (
+            <Button type="button" size="xs" variant="outline" onClick={() => setCleaning(true)}>
+              <BrushCleaningIcon aria-hidden />
+              <T>Clean up finished</T>
+            </Button>
+          )}
+          {deleting ? (
+            <>
+              <Button type="button" size="xs" variant="destructive" onClick={remove}>
+                <T>Delete for everyone</T>
+              </Button>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setDeleting(false)}>
+                <T>Cancel</T>
+              </Button>
+            </>
+          ) : (
+            <Button type="button" size="xs" variant="ghost" onClick={() => setDeleting(true)}>
+              <Trash2Icon aria-hidden />
+              <T>Delete</T>
+            </Button>
+          )}
+          {plan.threads.map((thread) => (
+            <ThreadChip
+              key={`${thread.environmentId}:${thread.threadId}`}
+              thread={thread}
+              onRemove={() =>
+                void changeSharedPlan({ action: "detach", plan: plan.id }, thread).catch(
+                  (error: unknown) => toastManager.add({ type: "error", title: String(error) }),
+                )
+              }
+            />
+          ))}
+        </div>
+      </div>
       {loose.map((bar) => (
         <ProgressBar key={bar.title} bar={bar} />
       ))}
-      <StepList plan={plan} steps={plan.steps} />
+      <StepList plan={plan} steps={plan.steps} onEdit={setEditing} />
     </div>
   );
 }

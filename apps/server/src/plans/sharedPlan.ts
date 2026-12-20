@@ -4,6 +4,7 @@ import type {
   SharedPlanStep,
   SharedPlanThread,
 } from "@t3tools/contracts";
+import { mergePlanText, PlanTextError } from "@t3tools/shared/sharedPlanText";
 
 /** A change that was refused; the message tells the agent or the user what to do instead. */
 export class SharedPlanRefusal extends Error {
@@ -53,7 +54,8 @@ const topOf = (plan: SharedPlan, step: SharedPlanStep): SharedPlanStep =>
   plan.steps.find((top) => top === step || withChildren(top.steps).includes(step))!;
 
 function freshName(plan: SharedPlan, name: string | undefined): string {
-  const trimmed = name?.trim() ?? "";
+  // A step is one line of the plan's text.
+  const trimmed = name?.trim().replace(/\s+/g, " ") ?? "";
   if (trimmed === "") return refuse("A step needs a `name`.");
   if (withChildren(plan.steps).some((step) => step.name === trimmed)) {
     return refuse(`Plan ${quoted(plan.name)} already has a step named ${quoted(trimmed)}.`);
@@ -85,6 +87,15 @@ function assertHeld(plan: SharedPlan, step: SharedPlanStep, actor: SharedPlanAct
 function reopenParents(plan: SharedPlan, step: SharedPlanStep): void {
   for (const parent of withChildren(plan.steps)) {
     if (parent !== step && withChildren(parent.steps).includes(step)) delete parent.finished;
+  }
+}
+
+/** Steps were moved, added and removed at once, so what those do one by one is done here. */
+function settle(plan: SharedPlan): void {
+  for (const step of withChildren(plan.steps)) {
+    // Only top-level steps are claimed.
+    if (!plan.steps.includes(step)) delete step.claim;
+    if (step.finished === undefined) reopenParents(plan, step);
   }
 }
 
@@ -155,6 +166,29 @@ export function applySharedPlanChange(
       }
       if (change.description !== undefined) plan.description = change.description;
       setText(plan, "notes", change.notes);
+      return;
+    }
+    case "edit_text": {
+      if (actor.kind === "thread") return refuse("Only the user edits a plan as text.");
+      try {
+        mergePlanText(plan, change.originalText ?? "", change.text ?? "", now);
+      } catch (error) {
+        return refuse(error instanceof PlanTextError ? error.message : String(error));
+      }
+      settle(plan);
+      return;
+    }
+    case "remove_finished": {
+      if (actor.kind === "thread") return refuse("Only the user cleans up finished steps.");
+      for (const parent of [plan, ...withChildren(plan.steps)]) {
+        parent.steps = parent.steps.filter((step) => step.finished === undefined);
+      }
+      const left = new Set(withChildren(plan.steps).map((step) => step.name));
+      plan.progress = plan.progress.filter((bar) => {
+        if (bar.steps.length === 0) return true;
+        bar.steps = bar.steps.filter((name) => left.has(name));
+        return bar.steps.length > 0;
+      });
       return;
     }
     case "add_step": {

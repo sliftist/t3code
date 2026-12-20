@@ -88,10 +88,16 @@ export const SharedPlanChangeFields = {
   ),
 };
 
-/** A change sent by the web app, which may also claim for, release from and delete. */
+/** A change sent by the web app, which may also claim for, release from, delete and edit as text. */
 export const SharedPlanChange = Schema.Struct({
-  action: Schema.Union([SharedPlanAction, Schema.Literals(["claim", "release", "delete_plan"])]),
+  action: Schema.Union([
+    SharedPlanAction,
+    Schema.Literals(["claim", "release", "delete_plan", "edit_text", "remove_finished"]),
+  ]),
   plan: Schema.optionalKey(Schema.String),
+  /** edit_text: the whole plan's text as it was when the edit began, and as it is now. */
+  originalText: Schema.optionalKey(Schema.String),
+  text: Schema.optionalKey(Schema.String),
   ...SharedPlanChangeFields,
 });
 export type SharedPlanChange = typeof SharedPlanChange.Type;
