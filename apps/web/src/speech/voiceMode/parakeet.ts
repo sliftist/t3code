@@ -146,9 +146,11 @@ function largest(values: Float32Array, from: number, to: number): number {
 }
 
 export interface ParakeetFiles {
-  encoder: Uint8Array | undefined;
-  encoderData: Uint8Array | undefined;
+  readonly encoder: Uint8Array;
+  /** The weights; they may read from the disk what is taken out of them. */
+  readonly encoderData: Uint8Array;
   readonly decoder: Uint8Array;
+  readonly decoderData: Uint8Array;
   readonly vocabulary: string;
 }
 
@@ -179,28 +181,27 @@ export class Parakeet implements SpeechModel {
     if (this.blank < 0) throw new Error("The speech model's vocabulary has no <blk>.");
   }
 
-  /** Empties `files` of the encoder once it is loaded: a tablet cannot hold it twice. */
   static async load(
     ort: Ort,
     files: ParakeetFiles,
     onGpu: boolean,
     stage: (name: "encoder" | "decoder") => void,
   ): Promise<Parakeet> {
-    if (files.encoder === undefined || files.encoderData === undefined) {
-      throw new Error("The speech model is incomplete.");
-    }
+    // Memory taken in advance for speed is what a tablet does not have.
+    const lean = { enableCpuMemArena: false, enableMemPattern: false } as const;
     stage("encoder");
     const encoder = await ort.InferenceSession.create(files.encoder, {
       executionProviders: [onGpu ? "webgpu" : "wasm"],
       externalData: [{ path: "encoder.onnx.data", data: files.encoderData }],
       graphOptimizationLevel: "all",
+      ...lean,
     });
-    files.encoder = undefined;
-    files.encoderData = undefined;
     stage("decoder");
     const decoder = await ort.InferenceSession.create(files.decoder, {
       executionProviders: ["wasm"],
+      externalData: [{ path: "decoder.onnx.data", data: files.decoderData }],
       graphOptimizationLevel: "all",
+      ...lean,
     });
     return new Parakeet(ort, encoder, decoder, files.vocabulary);
   }

@@ -40,6 +40,8 @@ export interface VoiceModeState {
     readonly milliseconds: number;
   } | null;
   readonly log: readonly string[];
+  /** What voice mode was doing when the browser ended this tab. */
+  readonly crashedDuring: VoiceModePhase | null;
 }
 
 const SETTINGS_KEY = "t3code:voice-mode-settings:v1";
@@ -89,8 +91,36 @@ function changedSettings(): Partial<VoiceModeSettings> {
   );
 }
 
+/**
+ * Kept in the tab, where it outlives a crash and nothing else: a page that is closed or reloaded
+ * takes it away itself.
+ */
+const DOING_KEY = "t3code:voice-mode-doing:v1";
+const crash = (() => {
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(DOING_KEY) ?? "null") as {
+      readonly phase: VoiceModePhase;
+      readonly log: readonly string[];
+    } | null;
+    sessionStorage.removeItem(DOING_KEY);
+    return stored;
+  } catch {
+    return null;
+  }
+})();
+
+function remember(doing: Pick<VoiceModeState, "phase" | "log"> | null): void {
+  try {
+    if (doing === null) sessionStorage.removeItem(DOING_KEY);
+    else sessionStorage.setItem(DOING_KEY, JSON.stringify(doing));
+  } catch {
+    // Without storage a crash goes unexplained.
+  }
+}
+window.addEventListener("pagehide", () => remember(null));
+
 let state: VoiceModeState = {
-  phase: "off",
+  phase: crash === null ? "off" : "failed",
   phaseSince: 0,
   share: 0,
   error: null,
@@ -99,7 +129,8 @@ let state: VoiceModeState = {
   settings: { ...defaultSettings(), ...changedSettings() },
   processor: null,
   lastReading: null,
-  log: [],
+  log: crash === null ? [] : [...crash.log, "The browser ended the tab here."],
+  crashedDuring: crash?.phase ?? null,
 };
 let level = 0;
 const listeners = new Set<() => void>();
@@ -130,6 +161,7 @@ function log(text: string): void {
 function enter(phase: VoiceModePhase): void {
   log(phase);
   update({ phase, phaseSince: Date.now() });
+  remember(isOn(phase) ? { phase, log: state.log } : null);
 }
 
 const send = (request: VoiceWorkerRequest, transfer: Transferable[] = []) =>
@@ -138,6 +170,7 @@ const send = (request: VoiceWorkerRequest, transfer: Transferable[] = []) =>
 function fail(message: string, detail = ""): void {
   log(`${message} ${detail}`);
   stop();
+  remember(null);
   worker?.terminate();
   worker = undefined;
   sessions.clear();
@@ -259,7 +292,7 @@ function applySettings(): void {
 async function start(): Promise<void> {
   stop();
   const started = generation;
-  update({ error: null });
+  update({ error: null, crashedDuring: null });
   if (!window.isSecureContext || navigator.mediaDevices === undefined) {
     enter("insecure");
     return;

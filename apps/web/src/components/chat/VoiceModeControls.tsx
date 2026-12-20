@@ -35,14 +35,11 @@ function useSecondsSince(since: number, running: boolean): number {
 
 function useVoiceModeText(): { readonly title: string; readonly detail: string } {
   const gt = useGT();
-  const { phase, phaseSince, share, selected, error } = useVoiceMode();
+  const { phase, phaseSince, share, selected, error, crashedDuring } = useVoiceMode();
   const preparing = isOn(phase) && phase !== "ready" && phase !== "loading";
   const seconds = useSecondsSince(phaseSince, preparing);
   if (phase === "off" || phase === "insecure") {
-    return { title: gt`Voice input`, detail: gt`Tap to type by talking` };
-  }
-  if (phase === "failed") {
-    return { title: gt`Voice input failed. Tap to try again`, detail: error ?? "" };
+    return { title: gt`Voice input is off`, detail: gt`Tap to type by talking` };
   }
   const steps: Readonly<Record<Exclude<VoiceModePhase, "off" | "insecure" | "failed">, string>> = {
     microphone: gt`Waiting for the microphone`,
@@ -53,6 +50,14 @@ function useVoiceModeText(): { readonly title: string; readonly detail: string }
     "second-reading": gt`Preparing the speech model (4 of 4)`,
     ready: selected === null ? gt`Tap a message input to talk into it` : gt`Listening`,
   };
+  if (phase === "failed") {
+    return crashedDuring === null || !isOn(crashedDuring)
+      ? { title: gt`Voice input failed. Tap to try again`, detail: error ?? "" }
+      : {
+          title: gt`Voice input crashed the page. Tap to try again`,
+          detail: gt`It happened at: ${{ step: steps[crashedDuring as keyof typeof steps] }}`,
+        };
+  }
   return {
     title: gt`Voice input is on`,
     detail: preparing && seconds > 2 ? `${steps[phase]}, ${seconds} s` : steps[phase],
@@ -111,9 +116,14 @@ export function VoiceModeStrip() {
         aria-label={title}
         title={`${title}. ${detail}`}
         onClick={toggleVoiceMode}
-        className={cn(toggleClassName(phase), "min-h-40 w-full flex-1")}
+        className={cn(toggleClassName(phase), "min-h-40 w-full flex-1 flex-col gap-3 py-3")}
       >
-        <VoiceModeIcon className="size-6" />
+        <VoiceModeIcon className="size-6 shrink-0" />
+        {/* Read from the bottom up, as on the back of a book. */}
+        <span className="flex min-h-0 rotate-180 flex-col gap-0.5 text-left [writing-mode:vertical-rl]">
+          <span className="truncate text-sm font-semibold">{title}</span>
+          <span className="truncate text-xs opacity-80">{detail}</span>
+        </span>
       </button>
       <VoiceModeSettingsButton className="h-14 w-full rounded-xl" side="right" />
     </div>
