@@ -607,6 +607,8 @@ export interface ChatComposerProps {
     dispatchMode?: ComposerDispatchMode,
     submissionIntent?: ComposerSubmissionIntent,
   ) => void;
+  /** Messages sent before still wait for their turn. */
+  hasQueuedTurns: boolean;
   onSteerNextQueuedMessage: () => boolean;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
@@ -793,6 +795,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onPageScrollRelease,
     onCompactContext,
     onSend,
+    hasQueuedTurns,
     onSteerNextQueuedMessage,
     captureDetachedSend,
     onResume,
@@ -1588,10 +1591,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ? "steer"
     : settings.followUpBehavior;
   // A question or an approval waits for the user, so the composer then answers instead.
+  const answersAgent = isComposerApprovalState || activePendingProgress !== null;
+  const showsQueued = hasQueuedTurns && !answersAgent;
   const showsRunning =
-    (phase === "running" || phase === "connecting") &&
-    !isComposerApprovalState &&
-    activePendingProgress === null;
+    (phase === "running" || phase === "connecting") && !answersAgent && !showsQueued;
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
@@ -4983,10 +4986,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ref={composerSurfaceRef}
             data-chat-composer-surface="true"
             data-running={showsRunning ? "" : undefined}
+            data-queued={showsQueued ? "" : undefined}
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
               "rounded-2xl transition-[background-color] duration-200",
               showsRunning && "bg-info/16 ring-1 ring-info/60 ring-inset",
+              showsQueued && "bg-yellow-400/25 ring-1 ring-yellow-500/70 ring-inset",
               "in-data-[thread-context-over]:bg-accent/45 in-data-[thread-context-over]:ring-1 in-data-[thread-context-over]:ring-inset in-data-[thread-context-over]:ring-primary/70",
               isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
               projectSelectionRequired ? "opacity-75" : null,
@@ -5223,11 +5228,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
                               ? gt`Enable a provider in Settings to send a message`
-                              : showsRunning
-                                ? followUpBehavior === "queue"
-                                  ? gt`Running. Your message will be queued until it finishes`
-                                  : gt`Running. Your message goes to the agent while it works`
-                                : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
+                              : showsQueued
+                                ? gt`Your queued messages have not run yet`
+                                : showsRunning
+                                  ? followUpBehavior === "queue"
+                                    ? gt`Running. Your message will be queued until it finishes`
+                                    : gt`Running. Your message goes to the agent while it works`
+                                  : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
