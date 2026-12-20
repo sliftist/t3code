@@ -3957,6 +3957,19 @@ export default function ChatView(props: ChatViewProps) {
       : resolveThreadListStatus(activeThreadShell);
   const waitingOn =
     threadListStatus === "waiting" ? "work" : threadListStatus === "action" ? "user" : null;
+  const composerWorkStartedAt = (() => {
+    if (activeWorkStartedAt !== null) return activeWorkStartedAt;
+    if (waitingOn === null && !hasQueuedTurns) return null;
+    const valid = (value: string | null | undefined) =>
+      value != null && Number.isFinite(Date.parse(value)) ? value : null;
+    return (
+      valid(activeThreadShell?.runtime?.activityStartedAt) ??
+      valid(activeThreadShell?.latestRun?.startedAt) ??
+      valid(activeThreadShell?.latestRun?.requestedAt) ??
+      valid(activeThreadShell?.latestRun?.completedAt) ??
+      valid(activeThreadShell?.updatedAt)
+    );
+  })();
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,
@@ -4583,7 +4596,7 @@ export default function ChatView(props: ChatViewProps) {
                                 phase={phase}
                                 canSteer={canSteer}
                                 canInterrupt={canInterruptRunningThread}
-                                activeWorkStartedAt={activeWorkStartedAt}
+                                activeWorkStartedAt={composerWorkStartedAt}
                                 isSendBusy={
                                   (isSendBusy && !sendQueuesBehindSetup) ||
                                   (setupQueueSendThreadKey !== null &&
