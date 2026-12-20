@@ -1,7 +1,14 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  MaximizeIcon,
+  MinimizeIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useSyncExternalStore } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -229,6 +236,33 @@ function SidebarUtilityItem({
   );
 }
 
+function subscribeToFullscreen(onChange: () => void) {
+  document.addEventListener("fullscreenchange", onChange);
+  return () => document.removeEventListener("fullscreenchange", onChange);
+}
+
+/** Puts the page in full screen and back. Absent where the browser cannot, as on an iPhone. */
+function FullscreenItem() {
+  const gt = useGT();
+  const fullscreen = useSyncExternalStore(
+    subscribeToFullscreen,
+    () => document.fullscreenElement !== null,
+  );
+  if (!document.fullscreenEnabled) return null;
+  return (
+    <SidebarUtilityItem
+      icon={fullscreen ? <MinimizeIcon /> : <MaximizeIcon />}
+      label={fullscreen ? gt`Exit full screen` : gt`Full screen`}
+      onClick={() => {
+        // The browser can refuse; the page then stays as it is.
+        void (
+          fullscreen ? document.exitFullscreen() : document.documentElement.requestFullscreen()
+        ).catch(() => {});
+      }}
+    />
+  );
+}
+
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
@@ -324,6 +358,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <FullscreenItem />
         </>
       )}
       <SidebarThreadUndoNotice />

@@ -9,7 +9,10 @@ import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 const sheetLayoutBeforeFullscreen = new WeakMap<Window, boolean>();
 
 function readSheetLayout(view: Window) {
-  if (view.document.fullscreenElement) return sheetLayoutBeforeFullscreen.get(view) ?? false;
+  const { fullscreenElement, documentElement } = view.document;
+  // The whole page in full screen is only a larger window.
+  if (fullscreenElement && fullscreenElement !== documentElement)
+    return sheetLayoutBeforeFullscreen.get(view) ?? false;
   const sheetLayout = view.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches;
   sheetLayoutBeforeFullscreen.set(view, sheetLayout);
   return sheetLayout;
