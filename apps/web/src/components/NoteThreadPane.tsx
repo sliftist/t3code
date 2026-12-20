@@ -42,6 +42,7 @@ import {
   type SplitPaneRows,
 } from "../splitPaneStore";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
+import { MainPaneControl } from "./MainPaneControl";
 import ChatMarkdown from "./ChatMarkdown";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -287,6 +288,7 @@ export function NoteThreadPane({
           !isSplitPane && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         )}
       >
+        {!isSplitPane ? <MainPaneControl className="-ml-1.5" /> : null}
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           {renamingTitle !== null ? (
             <input

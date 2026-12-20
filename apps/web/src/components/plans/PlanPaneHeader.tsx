@@ -14,6 +14,7 @@ import {
   type SplitPaneRows,
 } from "../../splitPaneStore";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../../workspaceTitlebar";
+import { MainPaneControl } from "../MainPaneControl";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -39,6 +40,7 @@ export function PlanPaneHeader({
         !isSplitPane && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
       )}
     >
+      {!isSplitPane ? <MainPaneControl className="-ml-1.5" /> : null}
       <div className="flex min-w-0 flex-1 items-center gap-1.5">{children}</div>
       {isSplitPane && slot !== null && slot.total > 1 ? (
         <>

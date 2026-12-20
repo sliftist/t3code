@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import { ArrowLeftToLineIcon, ArrowRightFromLineIcon } from "lucide-react";
 import * as Schema from "effect/Schema";
 import {
   useEffect,
@@ -33,7 +32,6 @@ import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
-import { toggleMainPaneCollapsed, useMainPaneCollapsed, useSplitPanes } from "../splitPaneStore";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
 import {
@@ -69,14 +67,9 @@ import {
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
-import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
-
-/** Where a title starts after both the main pane's control and the sidebar's. */
-const TWO_CONTROLS_LEFT_INSET =
-  "calc(var(--workspace-controls-left) + 2 * var(--workspace-titlebar-control-size) + var(--workspace-titlebar-control-gap))";
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -325,46 +318,7 @@ function registerAppShellCommands(router: AnyRouter, shellElement: Element): () 
   };
 }
 
-/** Folds the main pane away beside pinned ones, and brings it back, from the same place. */
-function MainPaneControl({ onBackdrop }: { readonly onBackdrop: boolean }) {
-  const gt = useGT();
-  const collapsed = useMainPaneCollapsed();
-  const label = collapsed ? gt`Show main pane` : gt`Collapse main pane`;
-  return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          size="icon"
-          variant={onBackdrop ? "media-navigation" : "ghost"}
-          aria-label={label}
-          aria-pressed={!collapsed}
-          onClick={toggleMainPaneCollapsed}
-          className={cn(
-            "pointer-events-auto size-[var(--workspace-titlebar-control-size)]! [-webkit-app-region:no-drag]",
-            onBackdrop && "relative top-auto translate-y-0",
-          )}
-        />
-      }
-      label={label}
-      side="bottom"
-    >
-      {collapsed ? (
-        <ArrowRightFromLineIcon className="size-4" aria-hidden />
-      ) : (
-        <ArrowLeftToLineIcon className="size-4" aria-hidden />
-      )}
-    </SharedTooltipTrigger>
-  );
-}
-
-function SidebarControl({
-  showSidebar,
-  showMainPaneControl,
-}: {
-  readonly showSidebar: boolean;
-  readonly showMainPaneControl: boolean;
-}) {
+function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   const gt = useGT();
   const router = useRouter();
   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
@@ -442,9 +396,6 @@ function SidebarControl({
       )}
       data-sidebar-control=""
     >
-      {showMainPaneControl ? (
-        <MainPaneControl onBackdrop={isSidebarVisible && stageBackdropVariant !== null} />
-      ) : null}
       {showSidebar ? (
         <SharedTooltipTrigger
           render={
@@ -517,16 +468,10 @@ export function AppSidebarLayout({
       ? { "--workspace-controls-left": MACOS_TRAFFIC_LIGHTS_LEFT_INSET }
       : {}
   ) as CSSProperties;
-  // Settings and the other modal pages cover the panes.
-  const hasPinnedPanes = useSplitPanes().length > 0;
-  const showMainPaneControl = hasPinnedPanes && showSidebar && !isAppModalPage(renderedPathname);
   const sidebarProviderStyle = {
     "--sidebar-width": `${clampThreadSidebarWidth(sidebarWidth, sidebarMinimumWidth, sidebarMaximumWidth)}px`,
     "--panel-animation-duration": `${panelAnimationDurationMs}ms`,
     ...windowControlsInsetStyle,
-    ...(showMainPaneControl
-      ? { "--workspace-titlebar-content-left": TWO_CONTROLS_LEFT_INSET }
-      : {}),
   } as CSSProperties;
 
   return (
@@ -568,7 +513,7 @@ export function AppSidebarLayout({
         {children}
         <BackgroundThreadAnnouncer />
         <RecentThreadSwitcher />
-        <SidebarControl showSidebar={showSidebar} showMainPaneControl={showMainPaneControl} />
+        <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

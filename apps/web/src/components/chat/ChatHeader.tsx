@@ -63,6 +63,7 @@ import {
   type SplitPaneRows,
 } from "../../splitPaneStore";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { MainPaneControl } from "../MainPaneControl";
 import { ProjectFavicon } from "../ProjectFavicon";
 import {
   WorkspaceBreadcrumb,
@@ -458,6 +459,10 @@ export const ChatHeader = memo(function ChatHeader({
       )}
       onContextMenu={handleHeaderContextMenu}
     >
+      {/* A pop-out, which starts no threads, has no panes beside it. */}
+      {!isSplitPane && onNewThreadInProject !== undefined ? (
+        <MainPaneControl className="-ml-1.5" />
+      ) : null}
       <WorkspaceBreadcrumb
         ariaLabel={gt`Thread breadcrumb`}
         className="flex-1 overflow-clip [overflow-clip-margin:10px]"
