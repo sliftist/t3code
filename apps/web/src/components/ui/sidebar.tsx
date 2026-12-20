@@ -823,7 +823,13 @@ function SidebarContent({
 }) {
   return (
     <>
-      {fixedHeader ? <div className="w-full shrink-0">{fixedHeader}</div> : null}
+      {/* Never more than half the height, so the scrolling list keeps the rest on any screen. The
+          header's own lists shrink first; it scrolls only when even their least does not fit. */}
+      {fixedHeader ? (
+        <div className="flex max-h-1/2 w-full shrink-0 flex-col overflow-y-auto overscroll-contain [scrollbar-width:none]">
+          {fixedHeader}
+        </div>
+      ) : null}
       <ScrollArea
         hideScrollbars
         scrollFade

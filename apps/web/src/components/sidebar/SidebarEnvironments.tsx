@@ -10,6 +10,7 @@ import {
 } from "~/state/environments";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { SidebarFoldTitle, useSidebarFold } from "./SidebarFoldTitle";
 
 /** Every machine this app knows. A click adds a project on that one. */
 export function SidebarEnvironments({
@@ -21,6 +22,7 @@ export function SidebarEnvironments({
   const { environments } = useEnvironments();
   const machines = useEnvironmentMachines();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const [open, toggleOpen] = useSidebarFold("environments");
   if (environments.length === 0) return null;
   const ordered = environments.toSorted(
     (left, right) =>
@@ -29,11 +31,17 @@ export function SidebarEnvironments({
       left.label.localeCompare(right.label),
   );
   return (
-    <div className="mt-1.5 flex flex-col border-b border-sidebar-border pb-1.5">
-      <span className="mb-1 px-2 text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase select-none">
+    <div className="mt-1.5 flex shrink-0 flex-col border-b border-sidebar-border pb-1.5">
+      <SidebarFoldTitle open={open} onToggle={toggleOpen} className="px-2">
         <T>Environments</T>
-      </span>
-      <div className="flex max-h-[116px] flex-col gap-0.5 overflow-y-auto overscroll-contain pr-0.5">
+      </SidebarFoldTitle>
+      <div
+        hidden={!open}
+        className={cn(
+          "mt-1 max-h-[16dvh] min-h-7 flex-col gap-0.5 overflow-y-auto overscroll-contain pr-0.5",
+          open && "flex",
+        )}
+      >
         {ordered.map(({ environmentId, label, connection }) => {
           const connected = connection.phase === "connected";
           return (

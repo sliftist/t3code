@@ -15,6 +15,7 @@ import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
 import { textDirection } from "~/textDirection";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { SidebarFoldTitle, useSidebarFold } from "./SidebarFoldTitle";
 
 export interface SidebarInlineProjectsProps {
   readonly scopeGroups: readonly SidebarProjectSnapshot[];
@@ -48,14 +49,31 @@ export function SidebarInlineProjects({
   const gt = useGT();
   const selectedSet = new Set(projectScopeKeys);
   const allSelected = projectScopeKeys.length === 0;
+  const [open, toggleOpen] = useSidebarFold("projects");
+  // Folded, the list still says which projects the threads below are limited to.
+  const shownProjects = scopeGroups
+    .filter((project) => selectedSet.has(project.projectKey))
+    .map((project) => project.displayName)
+    .join(", ");
 
   return (
-    <div className="mt-1.5 flex flex-col border-b border-sidebar-border pb-1.5">
-      <div className="mb-1 flex items-center justify-between gap-1 px-2">
-        <span className="text-2xs font-medium tracking-wide text-sidebar-muted-foreground uppercase select-none">
+    <div
+      className={cn(
+        "mt-1.5 flex flex-col border-b border-sidebar-border pb-1.5",
+        // The title and two rows at least; the list takes what the header has left.
+        open ? "min-h-22" : "shrink-0",
+      )}
+    >
+      <div className="flex shrink-0 items-center justify-between gap-1 px-2">
+        <SidebarFoldTitle open={open} onToggle={toggleOpen}>
           <T>Projects</T>
-        </span>
-        <div className="flex items-center gap-1">
+          {!open && shownProjects !== "" ? (
+            <span className="min-w-0 truncate tracking-normal text-sidebar-foreground normal-case">
+              {shownProjects}
+            </span>
+          ) : null}
+        </SidebarFoldTitle>
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={onOpenPlans}
@@ -88,11 +106,14 @@ export function SidebarInlineProjects({
         </div>
       </div>
 
-      {/* Independent scroll container capped at ~5-6 rows so threads stay visible below */}
       <div
         role="listbox"
         aria-label={gt`Projects`}
-        className="flex max-h-[174px] flex-col gap-0.5 overflow-y-auto overscroll-contain pr-0.5"
+        hidden={!open}
+        className={cn(
+          "mt-1 min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain pr-0.5",
+          open && "flex",
+        )}
       >
         <button
           type="button"
