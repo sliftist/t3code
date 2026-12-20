@@ -322,7 +322,6 @@ import { formatRelativeTimeLabel } from "../timestampFormat";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
-const HOME_FOLDER_PATH = "~/";
 const NEW_THREAD_IN_GROUP = "projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
@@ -1030,11 +1029,12 @@ function OpenCommandPaletteDialog(props: {
     (addProjectStep === ADD_PROJECT_ENTRY_GROUP ||
       addProjectStep === "environments" ||
       addProjectStep.startsWith("sources:"));
+  const baseFolderPath = getAddProjectInitialQueryForEnvironment(browseEnvironmentId);
   const homeFoldersQuery = useEnvironmentQuery(
     browseAccess.canReadFiles && offersHomeFolders
       ? filesystemEnvironment.browse({
           environmentId: browseEnvironmentId,
-          input: { partialPath: HOME_FOLDER_PATH, includeChangedAt: true },
+          input: { partialPath: baseFolderPath, includeChangedAt: true },
         })
       : null,
   );
@@ -2628,7 +2628,7 @@ function OpenCommandPaletteDialog(props: {
                 value: `home-folder:${entry.fullPath}`,
                 searchTerms: [entry.name],
                 title: entry.name,
-                description: `${HOME_FOLDER_PATH}${entry.name}`,
+                description: `${baseFolderPath}${entry.name}`,
                 icon: <FolderIcon className={ITEM_ICON_CLASS} />,
                 ...(entry.changedAtMs === undefined
                   ? {}
@@ -2657,10 +2657,10 @@ function OpenCommandPaletteDialog(props: {
                   value: "new-home-folder:create",
                   searchTerms: [newName],
                   title: gt`Create folder “${{ name: newName }}”`,
-                  description: `${HOME_FOLDER_PATH}${newName}`,
+                  description: `${baseFolderPath}${newName}`,
                   icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
                   keepOpen: true,
-                  run: () => addHomeFolder(`${HOME_FOLDER_PATH}${newName}`),
+                  run: () => addHomeFolder(`${baseFolderPath}${newName}`),
                 },
               ],
             },
@@ -3890,7 +3890,7 @@ function OpenCommandPaletteDialog(props: {
           {workspaceFolderError}
         </div>
       ) : null}
-      {isBrowsing &&
+      {(isBrowsing || offersHomeFolders) &&
       workspaceFolder === null &&
       !isRemoteProjectCloneFlow &&
       browseEnvironmentId !== null &&
@@ -3898,11 +3898,9 @@ function OpenCommandPaletteDialog(props: {
         ? (() => {
             const currentDefault =
               browseEnvironment?.serverConfig?.settings.addProjectBaseDirectory.trim() ?? "";
-            const activeFolder = (
-              resolvedAddProjectPath ||
-              browseResult?.parentPath ||
-              browseDirectoryPath
-            ).trim();
+            const activeFolder = isBrowsing
+              ? (resolvedAddProjectPath || browseResult?.parentPath || browseDirectoryPath).trim()
+              : "";
             const normalize = (value: string) => value.replace(/[\\/]+$/, "");
             const isCurrentDefault =
               currentDefault.length > 0 &&
@@ -3914,7 +3912,7 @@ function OpenCommandPaletteDialog(props: {
                   {gt`Default folder: ${{ path: currentDefault || "~/" }}`}
                 </span>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  {activeFolder.length > 0 && !isCurrentDefault ? (
+                  {isBrowsing && activeFolder.length > 0 && !isCurrentDefault ? (
                     <Button
                       type="button"
                       size="xs"
@@ -3924,17 +3922,33 @@ function OpenCommandPaletteDialog(props: {
                         updateBrowseEnvironmentSettings(
                           { addProjectBaseDirectory: activeFolder },
                           {
-                            onSaved: () =>
+                            onSaved: () => {
+                              setQuery("");
+                              setBrowseGeneration((generation) => generation + 1);
                               toastManager.add({
                                 type: "success",
                                 title: gt`Default folder updated`,
                                 description: activeFolder,
-                              }),
+                              });
+                            },
                           },
                         );
                       }}
                     >
                       <T>Use this folder as default</T>
+                    </Button>
+                  ) : !isBrowsing ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        setQuery(baseFolderPath);
+                        setBrowseGeneration((generation) => generation + 1);
+                      }}
+                    >
+                      <T>Change</T>
                     </Button>
                   ) : null}
                   {currentDefault.length > 0 ? (
