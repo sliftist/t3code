@@ -1,24 +1,15 @@
 import { T, useGT } from "gt-react";
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  PanelLeftCloseIcon,
-  PinIcon,
-  PinOffIcon,
-  Rows3Icon,
-} from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, PinIcon, PinOffIcon, Rows3Icon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 import {
   makePlanThreadRef,
   moveSplitThread,
-  setMainPaneCollapsed,
   setSplitPaneRows,
   toggleSplitThread,
   useIsSplitThreadPinned,
   useSplitPaneRows,
-  useSplitPanes,
   useSplitPaneSlot,
   type SplitPaneRows,
 } from "../../splitPaneStore";
@@ -38,7 +29,6 @@ export function PlanPaneHeader({
 }) {
   const gt = useGT();
   const ref = makePlanThreadRef(planId);
-  const splitPanes = useSplitPanes();
   const rows = useSplitPaneRows();
   const pinned = useIsSplitThreadPinned(ref);
   const slot = useSplitPaneSlot(ref);
@@ -73,23 +63,6 @@ export function PlanPaneHeader({
             <ArrowRightIcon aria-hidden />
           </Button>
         </>
-      ) : null}
-      {!isSplitPane && splitPanes.length > 0 ? (
-        <SharedTooltipTrigger
-          render={
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="outline"
-              aria-label={gt`Collapse main pane`}
-              onClick={() => setMainPaneCollapsed(true)}
-            >
-              <PanelLeftCloseIcon aria-hidden />
-            </Button>
-          }
-          label={<T>Collapse main pane</T>}
-          side="bottom"
-        />
       ) : null}
       {!isSplitPane ? (
         <div

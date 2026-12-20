@@ -1,6 +1,6 @@
 import { Outlet, createFileRoute, redirect, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { PanelLeftOpenIcon, StickyNoteIcon } from "lucide-react";
+import { StickyNoteIcon } from "lucide-react";
 import { useEffect } from "react";
 
 import { PinnedSplitPane } from "../components/PinnedSplitPane";
@@ -15,7 +15,6 @@ import {
   isNoteThreadRef,
   makeNoteThreadRef,
   pinSplitThread,
-  setMainPaneCollapsed,
   setSplitPaneRows,
   useSplitPaneState,
   type SplitPaneEntry,
@@ -100,21 +99,7 @@ function ChatRouteLayout() {
           {mainPane}
         </div>
         {hideMainPane ? (
-          <div className="flex h-full w-8 shrink-0 flex-col items-center gap-2 border-r border-border bg-background pt-2">
-            <SharedTooltipTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label={gt`Show main pane`}
-                  onClick={() => setMainPaneCollapsed(false)}
-                  className="grid size-6 cursor-pointer place-items-center rounded-md border border-border/80 bg-secondary/60 text-foreground transition-colors hover:border-foreground/40 hover:bg-secondary"
-                >
-                  <PanelLeftOpenIcon className="size-3.5" aria-hidden />
-                </button>
-              }
-              label={gt`Show main pane`}
-              side="right"
-            />
+          <div className="flex h-full w-8 shrink-0 flex-col items-center gap-2 border-r border-border bg-background pt-[var(--workspace-topbar-height)]">
             <SharedTooltipTrigger
               render={
                 <button
@@ -172,6 +157,11 @@ function ChatRouteLayout() {
                     className={cn(
                       "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
                       rowIndex > 0 && "border-t border-border",
+                      // Beside the folded main pane this header is under the window's own controls.
+                      hideMainPane &&
+                        columnIndex === 0 &&
+                        rowIndex === 0 &&
+                        "[[data-sidebar-state=collapsed]_&]:[--workspace-gutter-start:calc(var(--workspace-titlebar-content-left)-2rem)]",
                     )}
                   >
                     <PinnedSplitPane threadRef={entry.threadRef} />

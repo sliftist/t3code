@@ -19,7 +19,6 @@ import { T, useGT, Var } from "gt-react";
 import {
   ArrowRightIcon,
   ChevronDownIcon,
-  PanelLeftCloseIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -620,22 +619,6 @@ export const ChatHeader = memo(function ChatHeader({
           environmentId={activeThreadEnvironmentId}
           threadId={activeThreadId}
           title={activeThreadTitle}
-        />
-      ) : null}
-      {!isSplitPane && splitPanes.length > 0 ? (
-        <SharedTooltipTrigger
-          render={
-            <button
-              type="button"
-              onClick={() => setMainPaneCollapsed(true)}
-              aria-label={gt`Collapse main pane`}
-              className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md border border-border/80 bg-secondary/60 text-foreground transition-colors hover:border-foreground/40 hover:bg-secondary [-webkit-app-region:no-drag]"
-            >
-              <PanelLeftCloseIcon className="size-3.5 shrink-0" aria-hidden />
-            </button>
-          }
-          label={<T>Collapse main pane</T>}
-          side="bottom"
         />
       ) : null}
       {!isSplitPane ? (

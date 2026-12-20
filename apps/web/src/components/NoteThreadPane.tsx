@@ -7,7 +7,6 @@ import {
   ChevronDownIcon,
   CodeIcon,
   EyeIcon,
-  PanelLeftCloseIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -34,12 +33,10 @@ import {
   makeNoteThreadRef,
   moveSplitThread,
   replaceSplitThread,
-  setMainPaneCollapsed,
   setSplitPaneRows,
   toggleSplitThread,
   unpinSplitThread,
   useIsSplitThreadPinned,
-  useSplitPanes,
   useSplitPaneRows,
   useSplitPaneSlot,
   type SplitPaneRows,
@@ -84,7 +81,6 @@ export function NoteThreadPane({
   const gt = useGT();
   const navigate = useNavigate();
   const notesVersion = useNotesVersion();
-  const splitPanes = useSplitPanes();
   const splitPaneRows = useSplitPaneRows();
   const noteThreadRef = makeNoteThreadRef(noteId);
   const isSplitPinned = useIsSplitThreadPinned(noteThreadRef);
@@ -478,23 +474,6 @@ export function NoteThreadPane({
           label={previewMode ? <T>Edit</T> : <T>Preview</T>}
           side="bottom"
         />
-
-        {!isSplitPane && splitPanes.length > 0 ? (
-          <SharedTooltipTrigger
-            render={
-              <button
-                type="button"
-                onClick={() => setMainPaneCollapsed(true)}
-                aria-label={gt`Collapse main pane`}
-                className="grid size-6 shrink-0 cursor-pointer place-items-center rounded-md border border-border/80 bg-secondary/60 text-foreground transition-colors hover:border-foreground/40 hover:bg-secondary [-webkit-app-region:no-drag]"
-              >
-                <PanelLeftCloseIcon className="size-3.5 shrink-0" aria-hidden />
-              </button>
-            }
-            label={<T>Collapse main pane</T>}
-            side="bottom"
-          />
-        ) : null}
 
         {!isSplitPane ? (
           <SharedTooltipTrigger
