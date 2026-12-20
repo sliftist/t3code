@@ -3898,7 +3898,11 @@ function OpenCommandPaletteDialog(props: {
         ? (() => {
             const currentDefault =
               browseEnvironment?.serverConfig?.settings.addProjectBaseDirectory.trim() ?? "";
-            const activeFolder = (browseResult?.parentPath ?? browseDirectoryPath).trim();
+            const activeFolder = (
+              resolvedAddProjectPath ||
+              browseResult?.parentPath ||
+              browseDirectoryPath
+            ).trim();
             const normalize = (value: string) => value.replace(/[\\/]+$/, "");
             const isCurrentDefault =
               currentDefault.length > 0 &&
