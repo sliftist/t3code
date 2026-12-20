@@ -9,7 +9,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { GaugeIcon, LayersIcon } from "lucide-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -241,7 +241,9 @@ export function ComposerInlineStats({
           <div key={`${stats.window.kind}:${stats.window.id}:${index}`} className="flex flex-col">
             <span className="text-foreground">
               {stats.window.label}:{" "}
-              {showUsed ? <T>{stats.displayed}% used</T> : <T>{stats.displayed}% left</T>}
+              {showUsed
+                ? gt`${{ pct: stats.displayed }}% used`
+                : gt`${{ pct: stats.displayed }}% left`}
               {stats.projectedDelta !== null ? (
                 <span className={cn("ml-1.5 font-medium", toneClassName(stats.tone))}>
                   ({formatProjectedDelta(stats.projectedDelta)})

@@ -2,7 +2,6 @@ import type { EnvironmentId, SharedPlan, ThreadId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ListChecksIcon, PlayIcon } from "lucide-react";
 
-import { useComposerDraftStore } from "../../composerDraftStore";
 import {
   changeSharedPlan,
   claimedSteps,
@@ -11,7 +10,8 @@ import {
 } from "../../lib/sharedPlansApi";
 import { cn } from "../../lib/utils";
 import { openPlanPane, PLAN_LIST_PANE_ID } from "../../splitPaneStore";
-import { readPrimaryEnvironmentId } from "../../state/environments";
+import { readEnvironment, usePrimaryEnvironment } from "../../state/environments";
+import { useLinkedEnvironments } from "../../state/peerLinks";
 import {
   Menu,
   MenuCheckboxItem,
@@ -30,15 +30,6 @@ interface ThreadProps {
   readonly threadId: ThreadId;
 }
 
-/** The line that tells the agent about the plan. It goes into the composer for the user to send. */
-function planMention(plan: SharedPlan, environmentId: EnvironmentId): string {
-  const home = readPrimaryEnvironmentId();
-  // An agent on another machine has to say where the plans are kept.
-  const where =
-    home === null || home === environmentId ? "" : `, environmentId ${JSON.stringify(home)}`;
-  return `You are working on the shared plan ${JSON.stringify(plan.name)} (t3_plan_read with plan ${JSON.stringify(plan.id)}${where}).`;
-}
-
 /** Attaches the thread to plans and opens them beside it. */
 export function ThreadPlansMenu({
   environmentId,
@@ -48,22 +39,44 @@ export function ThreadPlansMenu({
   const gt = useGT();
   const { plans } = useSharedPlans();
   const attached = plans.filter((plan) => isAttached(plan, environmentId, threadId));
+  // The plans are kept on the machine that serves this page; agents elsewhere reach them by a link.
+  const home = usePrimaryEnvironment();
+  const elsewhere = home !== null && home.environmentId !== environmentId;
+  const links = useLinkedEnvironments(
+    elsewhere ? environmentId : null,
+    elsewhere ? home.environmentId : undefined,
+  );
+
+  /** Why the thread's agent could not use a plan, or null when it can. */
+  const planProblem = (): string | null => {
+    if (!elsewhere) return null;
+    const machine = readEnvironment(environmentId);
+    const label = machine?.label ?? gt`That machine`;
+    if (machine?.serverConfig?.environment.capabilities.sharedPlans !== true) {
+      return gt`${{ machine: label }} runs a T3 Code without shared plans, so its agents cannot see them. Update it first.`;
+    }
+    if (!links.has(home.environmentId)) {
+      return gt`${{ machine: label }} is not linked to ${{ home: home.label }}, where the plans are kept. Link it in Settings → Environments → Linked environments.`;
+    }
+    return null;
+  };
 
   const setAttached = (plan: SharedPlan, attach: boolean) => {
+    const problem = attach ? planProblem() : null;
+    if (problem !== null) {
+      toastManager.add({
+        type: "error",
+        title: gt`This thread cannot use the plan`,
+        description: problem,
+      });
+      return;
+    }
     void changeSharedPlan(
       { action: attach ? "attach" : "detach", plan: plan.id },
       { environmentId, threadId, title },
     ).then(
       () => {
-        if (!attach) return;
-        const ref = { environmentId, threadId };
-        const drafts = useComposerDraftStore.getState();
-        const prompt = drafts.getComposerDraft(ref)?.prompt ?? "";
-        const mention = planMention(plan, environmentId);
-        if (!prompt.includes(mention)) {
-          drafts.setPrompt(ref, prompt.trim() === "" ? `${mention} ` : `${mention}\n\n${prompt}`);
-        }
-        openPlanPane(plan.id);
+        if (attach) openPlanPane(plan.id);
       },
       (error: unknown) =>
         toastManager.add({

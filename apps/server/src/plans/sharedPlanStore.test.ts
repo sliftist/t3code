@@ -129,6 +129,16 @@ describe("shared plans", () => {
     expect(await sharedPlansRevision()).not.toBe(before);
   });
 
+  it("means the plan attached to the thread when none is named", async () => {
+    expect((await readSharedPlan(undefined, first.thread)).id).toBe(plan);
+    await expect(readSharedPlan(undefined, second.thread)).rejects.toThrow("No plan is attached");
+    await changeSharedPlan({ action: "attach", plan }, second);
+    const claimed = await changeSharedPlan({ action: "claim", step: "B" }, second);
+    expect(claimed?.steps[1]?.claim?.title).toBe("Second");
+    await changeSharedPlan({ action: "create_plan", name: "Other" }, second);
+    await expect(readSharedPlan(undefined, second.thread)).rejects.toThrow("Several plans");
+  });
+
   it("uses another machine's plans only while it has none itself", async () => {
     await rememberPlansHome(EnvironmentId.make("there"));
     expect(await readPlansHome()).toBeUndefined();

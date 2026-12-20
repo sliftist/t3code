@@ -31,6 +31,12 @@ export const sameThread = (
   left.environmentId === right.environmentId &&
   left.threadId === right.threadId;
 
+/** The plans the user attached this thread to: what "the plan" means there. */
+export const attachedPlans = (
+  plans: ReadonlyArray<SharedPlan>,
+  thread: SharedPlanThread | undefined,
+): SharedPlan[] => plans.filter((plan) => plan.threads.some((entry) => sameThread(entry, thread)));
+
 const withChildren = (steps: ReadonlyArray<SharedPlanStep>): SharedPlanStep[] =>
   steps.flatMap((step) => [step, ...withChildren(step.steps)]);
 
@@ -419,8 +425,10 @@ export function describePlanList(
   reader: SharedPlanThread | undefined,
 ): string {
   if (plans.length === 0) return "No shared plans yet.";
-  return plans
-    .map((plan) => {
+  const none = attachedPlans(plans, reader).length === 0;
+  return [
+    ...(none ? ["No plan is attached to this thread. All plans:"] : []),
+    ...plans.map((plan) => {
       const done = plan.steps.filter((step) => step.finished !== undefined).length;
       const held = plan.steps.filter((step) => sameThread(step.claim, reader));
       const attached = plan.threads.some((thread) => sameThread(thread, reader));
@@ -430,6 +438,6 @@ export function describePlanList(
           ? [`  claimed by you: ${held.map((step) => quoted(step.name)).join(", ")}`]
           : []),
       ].join("\n");
-    })
-    .join("\n");
+    }),
+  ].join("\n");
 }

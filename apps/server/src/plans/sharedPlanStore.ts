@@ -4,9 +4,19 @@ import * as NodeFs from "node:fs/promises";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 
-import type { EnvironmentId, SharedPlan, SharedPlanChange } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  SharedPlan,
+  SharedPlanChange,
+  SharedPlanThread,
+} from "@t3tools/contracts";
 
-import { applySharedPlanChange, type SharedPlanActor, SharedPlanRefusal } from "./sharedPlan.ts";
+import {
+  applySharedPlanChange,
+  attachedPlans,
+  type SharedPlanActor,
+  SharedPlanRefusal,
+} from "./sharedPlan.ts";
 
 const PLAN_ID = /^[a-z0-9-]{1,80}$/;
 /** The plan list's own pane. */
@@ -66,18 +76,24 @@ export async function sharedPlansRevision(): Promise<string> {
     .digest("hex");
 }
 
-/** A plan by its id or its name. */
-export async function readSharedPlan(idOrName: string | undefined): Promise<SharedPlan> {
+/** A plan by its id or its name, or without one the only plan attached to `thread`. */
+export async function readSharedPlan(
+  idOrName: string | undefined,
+  thread?: SharedPlanThread,
+): Promise<SharedPlan> {
   const plans = await listSharedPlans();
   const wanted = idOrName?.trim().toLowerCase();
+  const attached = attachedPlans(plans, thread);
   const plan =
     wanted === undefined
-      ? undefined
+      ? attached.length === 1
+        ? attached[0]
+        : undefined
       : (plans.find((entry) => entry.id === wanted) ??
         plans.find((entry) => entry.name.toLowerCase() === wanted));
   if (plan !== undefined) return plan;
   throw new SharedPlanRefusal(
-    `${idOrName === undefined ? "This action needs `plan`." : `There is no plan ${JSON.stringify(idOrName)}.`} Plans: ${plans.map((entry) => `${JSON.stringify(entry.name)} (id ${entry.id})`).join(", ") || "none"}.`,
+    `${idOrName === undefined ? (attached.length > 1 ? "Several plans are attached to this thread, so this needs `plan`." : "No plan is attached to this thread, so this needs `plan`.") : `There is no plan ${JSON.stringify(idOrName)}.`} Plans: ${plans.map((entry) => `${JSON.stringify(entry.name)} (id ${entry.id})`).join(", ") || "none"}.`,
   );
 }
 
@@ -125,7 +141,10 @@ export function changeSharedPlan(
 ): Promise<SharedPlan | undefined> {
   return inTurn(async () => {
     if (change.action === "create_plan") return createPlan(change, actor);
-    const plan = await readSharedPlan(change.plan);
+    const plan = await readSharedPlan(
+      change.plan,
+      change.action === "attach" ? undefined : actor.thread,
+    );
     if (change.action === "delete_plan") {
       if (actor.kind === "thread") {
         throw new SharedPlanRefusal("Only the user deletes plans.");

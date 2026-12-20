@@ -9,6 +9,7 @@ import type * as Tool from "effect/ai/Tool";
 
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import {
+  attachedPlans,
   describePlan,
   describePlanList,
   describeStep,
@@ -50,15 +51,55 @@ const callingThread = Effect.gen(function* () {
   return scope.client?.senderThread satisfies SharedPlanThread | undefined;
 });
 
+/**
+ * The linked environment that keeps the plan a call means, or undefined when it is kept here: the
+ * one this environment already uses, else the one where the calling thread is attached to a plan,
+ * else, while there are no plans here, the first one that has any.
+ */
+const findHome = (wanted: string | undefined) =>
+  Effect.gen(function* () {
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    // A linked environment asked for one of its threads, so the plan is meant to be here.
+    if (scope.thread === undefined) return undefined;
+    const known = yield* attempt(readPlansHome);
+    if (known !== undefined) return known;
+    const here = yield* attempt(listSharedPlans);
+    const keptHere =
+      wanted === undefined
+        ? attachedPlans(here, yield* callingThread).length > 0
+        : yield* attempt(() =>
+            readSharedPlan(wanted).then(
+              () => true,
+              () => false,
+            ),
+          );
+    if (keptHere || scope.linkedEnvironments === false) return undefined;
+    const forwarding = yield* PeerForwarding.PeerForwarding;
+    const links = yield* forwarding.links(scope).pipe(
+      Effect.map((listed) => listed.links.filter((link) => link.status === "reachable")),
+      Effect.orElseSucceed(() => []),
+    );
+    let withPlans: EnvironmentId | undefined;
+    for (const { environmentId } of links) {
+      // One that answers with an error keeps no plans this can use, such as an older version.
+      const answer = yield* forwarding
+        .call(scope, t3_plan_read, environmentId, {})
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (answer?.attached === true) return environmentId;
+      if ((answer?.plans ?? 0) > 0) withPlans ??= environmentId;
+    }
+    return here.length === 0 ? withPlans : undefined;
+  });
+
 /** Runs the call where the plans are kept: here, or in the linked environment this one uses. */
 const atHome = <T extends Tool.Any, E, R>(
   tool: T,
-  params: Tool.Parameters<T>,
+  params: Tool.Parameters<T> & { readonly plan?: string },
   here: Effect.Effect<Tool.Success<T>, E, R>,
 ) =>
   Effect.gen(function* () {
     const scope = yield* McpInvocationContext.McpInvocationContext;
-    const home = scope.thread === undefined ? undefined : yield* attempt(readPlansHome);
+    const home = yield* findHome(params.plan);
     const target = PeerForwarding.remoteTarget(scope, home);
     if (target === undefined) return yield* here;
     if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
@@ -93,11 +134,15 @@ export const layer = McpToolAccess.toLayer(PlansToolkit, {
         Effect.gen(function* () {
           const reader = yield* callingThread;
           const { plan: wanted, step } = input;
-          if (wanted === undefined) {
-            return { text: describePlanList(yield* attempt(listSharedPlans), reader) };
+          const plans = yield* attempt(listSharedPlans);
+          const attached = attachedPlans(plans, reader);
+          const found = { attached: attached.length > 0, plans: plans.length };
+          if (wanted === undefined && step === undefined && attached.length !== 1) {
+            return { ...found, text: describePlanList(plans, reader) };
           }
-          const plan = yield* attempt(() => readSharedPlan(wanted));
+          const plan = yield* attempt(() => readSharedPlan(wanted, reader));
           return {
+            ...found,
             text:
               step === undefined
                 ? describePlan(plan, reader)
@@ -116,7 +161,7 @@ export const layer = McpToolAccess.toLayer(PlansToolkit, {
           input,
           change({
             action: input.release === true ? "release" : "claim",
-            plan: input.plan,
+            ...(input.plan === undefined ? {} : { plan: input.plan }),
             step: input.step,
           }),
         ),
