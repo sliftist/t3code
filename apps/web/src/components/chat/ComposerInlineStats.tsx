@@ -309,13 +309,13 @@ export function ComposerInlineStats({
   );
 
   return (
-    <div className="flex min-w-0 shrink items-center gap-2 overflow-hidden text-2xs tabular-nums select-none">
+    <div className="flex min-w-0 shrink flex-col items-start justify-center gap-0.5 overflow-hidden text-2xs leading-tight tabular-nums select-none">
       {contextWindow && usedTokensText ? (
         <SharedTooltipTrigger
           render={
             <span
               className={cn(
-                "inline-flex min-w-0 shrink items-center gap-1 truncate rounded px-1 py-0.5 font-medium",
+                "inline-flex max-w-full min-w-0 items-center gap-1 truncate rounded px-1 py-0 font-medium",
                 toneClassName(contextTone),
               )}
             />
@@ -373,7 +373,7 @@ export function ComposerInlineStats({
               type="button"
               onClick={toggleUsageDisplayMode}
               aria-pressed={displayMode === "left"}
-              className="inline-flex min-w-0 shrink cursor-pointer items-center gap-1.5 truncate rounded px-1 py-0.5 font-medium transition-colors hover:bg-accent/60"
+              className="inline-flex max-w-full min-w-0 cursor-pointer items-center gap-1.5 truncate rounded px-1 py-0 font-medium transition-colors hover:bg-accent/60"
             />
           }
           label={
