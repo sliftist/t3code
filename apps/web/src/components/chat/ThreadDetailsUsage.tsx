@@ -34,12 +34,13 @@ import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
+import { setMainPaneCollapsed } from "../../splitPaneStore";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { UsageAccessDialog } from "../usage/UsageAccessDialog";
+import { UsageAccessDialog, type UsageAccessPrompt } from "../usage/UsageAccessDialog";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
 import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
@@ -84,6 +85,7 @@ function limitTone(left: number, ahead: boolean): UsageTone {
 
 function openUsageLimits() {
   saveUsagePagePreferences({ ...readUsagePagePreferences(), metric: "limits" });
+  setMainPaneCollapsed(false);
 }
 
 export function ThreadDetailsUsage({
@@ -92,9 +94,11 @@ export function ThreadDetailsUsage({
   model,
   sources,
   cwd,
+  onOpenUsageAccess,
 }: Omit<ThreadDetailsUsageInput, "contextWindow"> & {
   readonly environmentId: EnvironmentId;
   readonly cwd: string | null;
+  readonly onOpenUsageAccess?: (prompts: readonly UsageAccessPrompt[]) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -175,6 +179,7 @@ export function ThreadDetailsUsage({
             environmentId={environmentId}
             instanceId={providerInstanceId}
             providers={providers}
+            onOpenUsageAccess={onOpenUsageAccess}
           />
         ) : notice && quotas.length === 0 ? (
           <UsageRow
@@ -302,16 +307,26 @@ function UsageAccessRow({
   environmentId,
   instanceId,
   providers,
+  onOpenUsageAccess,
 }: {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
   readonly providers: readonly ServerProvider[];
+  readonly onOpenUsageAccess?: ((prompts: readonly UsageAccessPrompt[]) => void) | undefined;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const canAnswer = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const provider = providers.find((entry) => entry.instanceId === instanceId);
   if (provider === undefined) return null;
+  const prompts: readonly UsageAccessPrompt[] = [
+    {
+      environmentId,
+      environmentLabel: "",
+      instanceId,
+      driver: provider.driver,
+    },
+  ];
   return (
     <>
       <div className="col-span-3 grid h-6 grid-cols-subgrid items-center px-2.5">
@@ -320,7 +335,17 @@ function UsageAccessRow({
         </span>
         <span className="col-span-2 text-end">
           {canAnswer ? (
-            <Button size="micro" variant="outline" onClick={() => setOpen(true)}>
+            <Button
+              size="micro"
+              variant="outline"
+              onClick={() => {
+                if (onOpenUsageAccess) {
+                  onOpenUsageAccess(prompts);
+                } else {
+                  setOpen(true);
+                }
+              }}
+            >
               {gt({ context: "allow reading an agent's usage limits" })`Set up`}
             </Button>
           ) : (
@@ -328,19 +353,7 @@ function UsageAccessRow({
           )}
         </span>
       </div>
-      {open ? (
-        <UsageAccessDialog
-          prompts={[
-            {
-              environmentId,
-              environmentLabel: "",
-              instanceId,
-              driver: provider.driver,
-            },
-          ]}
-          onOpenChange={setOpen}
-        />
-      ) : null}
+      {open ? <UsageAccessDialog prompts={prompts} onOpenChange={setOpen} /> : null}
     </>
   );
 }

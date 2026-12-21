@@ -31,6 +31,7 @@ import {
   ThreadDetailsUsage,
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
+import { UsageAccessDialog, type UsageAccessPrompt } from "../usage/UsageAccessDialog";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
@@ -136,6 +137,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const [usageAccessPrompts, setUsageAccessPrompts] = useState<readonly UsageAccessPrompt[] | null>(
+    null,
+  );
   const t3File = useT3ProjectFileState(
     props.environmentId,
     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
@@ -194,330 +198,346 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   };
 
   return (
-    <ThreadDetailsCard
-      threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
-      anchor={props.anchor}
-      handle={props.handle}
-      contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
-        .map((item) => item.id)
-        .join()}`}
-      onContextMenu={(event) => {
-        // Popups the card opens bubble here through React; they, fields, links, and selected text
-        // keep their own menus.
-        const target = event.target;
-        const selection = event.currentTarget.ownerDocument.getSelection();
-        if (
-          !(target instanceof Element) ||
-          !event.currentTarget.contains(target) ||
-          target.closest("input, textarea, [contenteditable], a[href]") ||
-          (selection &&
-            !selection.isCollapsed &&
-            (event.currentTarget.contains(selection.anchorNode) ||
-              event.currentTarget.contains(selection.focusNode)))
-        )
-          return;
-        event.preventDefault();
-        setMenuPosition({ x: event.clientX, y: event.clientY });
-      }}
-    >
-      {(density) => {
-        // Section flags follow the rows that will render, so no empty section steals the divider rule.
-        const show = {
-          environment: density === "full" && visible.environment,
-          workspace: density === "full" && visible.workspace,
-          openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
-          scripts: visible.scripts && props.activeProjectScripts !== undefined,
-          branch: offersGit && folderIsRepo && visible.branch,
-          // Without a branch selector, linked pull requests and issues still need somewhere to show.
-          pullRequests: !(offersGit && folderIsRepo) && visible.branch,
-          // A plain folder that tracks repositories is not asked to become one itself.
-          git:
-            offersGit &&
-            props.activeProjectName !== undefined &&
-            (folderIsRepo || (!tracksFolders && taskFolder === null)) &&
-            (visible.gitActions || (visible.changes && folderIsRepo)),
-          // Also for a project that tracks nothing: a thread can change a submodule.
-          repositories: offersGit && density !== "essential" && visible.repositories,
-        };
-        const runContextProps = {
-          layout: "panel",
-          availableEnvironments: props.availableEnvironments,
-          ...(props.onEnvironmentChange ? { onEnvironmentChange: props.onEnvironmentChange } : {}),
-          autoEnvironmentLabel: props.autoEnvironmentLabel,
-          onAutoEnvironment: props.onAutoEnvironment,
-          ...branchToolbarProps,
-          // Workspace modes follow the composer's rule, not this folder's own status.
-          showGitControls: props.offersWorkspaceModes,
-        } satisfies ComponentProps<typeof BranchToolbar>;
-        const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
-          environment: show.environment ? (
-            <BranchToolbar
-              {...runContextProps}
-              panelSection="machine"
-              badgeWorkspaceMode={!show.workspace}
-            />
-          ) : null,
-          workspace: show.workspace ? (
-            <BranchToolbar
-              {...runContextProps}
-              panelSection="workspace"
-              machineRowHidden={!show.environment}
-            />
-          ) : null,
-          openIn: show.openIn ? (
-            <OpenInPicker
-              openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
-                props.keybindings,
-                "editor.openFavorite",
-              )}
-              environmentId={props.environmentId}
-              availableEditors={props.availableEditors}
-              openInCwd={props.gitCwd}
-              enableShortcut={props.openInShortcutEnabled}
-              displayMode="panel"
-            />
-          ) : null,
-          scripts:
-            show.scripts && props.activeProjectScripts ? (
-              <ProjectScriptsControl
+    <>
+      <ThreadDetailsCard
+        threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
+        anchor={props.anchor}
+        handle={props.handle}
+        contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
+          .map((item) => item.id)
+          .join()}`}
+        onContextMenu={(event) => {
+          // Popups the card opens bubble here through React; they, fields, links, and selected text
+          // keep their own menus.
+          const target = event.target;
+          const selection = event.currentTarget.ownerDocument.getSelection();
+          if (
+            !(target instanceof Element) ||
+            !event.currentTarget.contains(target) ||
+            target.closest("input, textarea, [contenteditable], a[href]") ||
+            (selection &&
+              !selection.isCollapsed &&
+              (event.currentTarget.contains(selection.anchorNode) ||
+                event.currentTarget.contains(selection.focusNode)))
+          )
+            return;
+          event.preventDefault();
+          setMenuPosition({ x: event.clientX, y: event.clientY });
+        }}
+      >
+        {(density) => {
+          // Section flags follow the rows that will render, so no empty section steals the divider rule.
+          const show = {
+            environment: density === "full" && visible.environment,
+            workspace: density === "full" && visible.workspace,
+            openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
+            scripts: visible.scripts && props.activeProjectScripts !== undefined,
+            branch: offersGit && folderIsRepo && visible.branch,
+            // Without a branch selector, linked pull requests and issues still need somewhere to show.
+            pullRequests: !(offersGit && folderIsRepo) && visible.branch,
+            // A plain folder that tracks repositories is not asked to become one itself.
+            git:
+              offersGit &&
+              props.activeProjectName !== undefined &&
+              (folderIsRepo || (!tracksFolders && taskFolder === null)) &&
+              (visible.gitActions || (visible.changes && folderIsRepo)),
+            // Also for a project that tracks nothing: a thread can change a submodule.
+            repositories: offersGit && density !== "essential" && visible.repositories,
+          };
+          const runContextProps = {
+            layout: "panel",
+            availableEnvironments: props.availableEnvironments,
+            ...(props.onEnvironmentChange
+              ? { onEnvironmentChange: props.onEnvironmentChange }
+              : {}),
+            autoEnvironmentLabel: props.autoEnvironmentLabel,
+            onAutoEnvironment: props.onAutoEnvironment,
+            ...branchToolbarProps,
+            // Workspace modes follow the composer's rule, not this folder's own status.
+            showGitControls: props.offersWorkspaceModes,
+          } satisfies ComponentProps<typeof BranchToolbar>;
+          const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
+            environment: show.environment ? (
+              <BranchToolbar
+                {...runContextProps}
+                panelSection="machine"
+                badgeWorkspaceMode={!show.workspace}
+              />
+            ) : null,
+            workspace: show.workspace ? (
+              <BranchToolbar
+                {...runContextProps}
+                panelSection="workspace"
+                machineRowHidden={!show.environment}
+              />
+            ) : null,
+            openIn: show.openIn ? (
+              <OpenInPicker
+                openFavoriteEditorShortcutLabel={shortcutLabelForCommand(
+                  props.keybindings,
+                  "editor.openFavorite",
+                )}
                 environmentId={props.environmentId}
+                availableEditors={props.availableEditors}
+                openInCwd={props.gitCwd}
+                enableShortcut={props.openInShortcutEnabled}
                 displayMode="panel"
-                scripts={props.activeProjectScripts}
-                fileScripts={t3File.scripts}
-                onActionsMenuOpen={t3File.refresh}
-                preferredScriptId={props.preferredScriptId}
-                onRunScript={props.onRunProjectScript}
-                onAddScript={props.onAddProjectScript}
-                onUpdateScript={props.onUpdateProjectScript}
-                onDeleteScript={props.onDeleteProjectScript}
               />
             ) : null,
-          branch:
-            show.branch || show.pullRequests ? (
-              <>
-                {show.branch ? (
-                  <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
-                ) : null}
-                {show.pullRequests ? (
-                  <>
-                    <ThreadDetailsThreadPrRows
-                      threadRef={activeThreadRef}
-                      project={project}
-                      composerTarget={props.composerDraftTarget}
-                    />
-                    <ThreadDetailsThreadIssueRows threadRef={activeThreadRef} />
-                  </>
-                ) : null}
-              </>
-            ) : null,
-          git:
-            show.git && props.gitCwd ? (
-              <GitActionsControl
-                compact={density !== "full"}
+            scripts:
+              show.scripts && props.activeProjectScripts ? (
+                <ProjectScriptsControl
+                  environmentId={props.environmentId}
+                  displayMode="panel"
+                  scripts={props.activeProjectScripts}
+                  fileScripts={t3File.scripts}
+                  onActionsMenuOpen={t3File.refresh}
+                  preferredScriptId={props.preferredScriptId}
+                  onRunScript={props.onRunProjectScript}
+                  onAddScript={props.onAddProjectScript}
+                  onUpdateScript={props.onUpdateProjectScript}
+                  onDeleteScript={props.onDeleteProjectScript}
+                />
+              ) : null,
+            branch:
+              show.branch || show.pullRequests ? (
+                <>
+                  {show.branch ? (
+                    <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
+                  ) : null}
+                  {show.pullRequests ? (
+                    <>
+                      <ThreadDetailsThreadPrRows
+                        threadRef={activeThreadRef}
+                        project={project}
+                        composerTarget={props.composerDraftTarget}
+                      />
+                      <ThreadDetailsThreadIssueRows threadRef={activeThreadRef} />
+                    </>
+                  ) : null}
+                </>
+              ) : null,
+            git:
+              show.git && props.gitCwd ? (
+                <GitActionsControl
+                  compact={density !== "full"}
+                  showActions={visible.gitActions}
+                  showChanges={visible.changes}
+                  gitCwd={props.gitCwd}
+                  name={props.activeProjectName ?? ""}
+                  workspaceMutationId={props.workspaceMutationId}
+                  activeThreadRef={activeThreadRef}
+                  {...(props.draftId ? { draftId: props.draftId } : {})}
+                  {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
+                />
+              ) : null,
+            repositories: show.repositories ? (
+              <ThreadRepositorySections
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                projectId={props.projectId}
+                isServerThread={props.isServerThread}
+                threadCwd={props.gitCwd}
+                taskFolder={taskFolder}
+                reachesTracked={props.worktreePath === null ? tracksFolders : taskFolder !== null}
+                onTaskFolderChange={taskFolderQuery.refresh}
+                explainsEmpty={!folderIsRepo}
                 showActions={visible.gitActions}
-                showChanges={visible.changes}
-                gitCwd={props.gitCwd}
-                name={props.activeProjectName ?? ""}
-                workspaceMutationId={props.workspaceMutationId}
-                activeThreadRef={activeThreadRef}
-                {...(props.draftId ? { draftId: props.draftId } : {})}
-                {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
               />
             ) : null,
-          repositories: show.repositories ? (
-            <ThreadRepositorySections
-              environmentId={props.environmentId}
-              threadId={props.threadId}
-              projectId={props.projectId}
-              isServerThread={props.isServerThread}
-              threadCwd={props.gitCwd}
-              taskFolder={taskFolder}
-              reachesTracked={props.worktreePath === null ? tracksFolders : taskFolder !== null}
-              onTaskFolderChange={taskFolderQuery.refresh}
-              explainsEmpty={!folderIsRepo}
-              showActions={visible.gitActions}
-            />
-          ) : null,
-          servers:
-            density === "full" && !props.draftId && visible.servers ? (
-              <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
-            ) : null,
-          automations:
-            density === "full" && !props.draftId && visible.automations ? (
-              <ThreadAutomationsPanel
+            servers:
+              density === "full" && !props.draftId && visible.servers ? (
+                <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
+              ) : null,
+            automations:
+              density === "full" && !props.draftId && visible.automations ? (
+                <ThreadAutomationsPanel
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+              ) : null,
+            relationships:
+              density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
+                <ThreadRelationshipsPanel
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  showLineage={visible.lineage}
+                  showSideChats={visible.sideChats}
+                />
+              ) : null,
+            tasks:
+              visible.tasks && props.taskList ? (
+                <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
+              ) : null,
+            usage: visible.usage ? (
+              <ThreadDetailsUsage
+                {...props.usage}
                 environmentId={props.environmentId}
-                threadId={props.threadId}
+                cwd={props.gitCwd}
+                onOpenUsageAccess={setUsageAccessPrompts}
               />
             ) : null,
-          relationships:
-            density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
-              <ThreadRelationshipsPanel
-                environmentId={props.environmentId}
-                threadId={props.threadId}
-                showLineage={visible.lineage}
-                showSideChats={visible.sideChats}
-              />
+            context:
+              visible.context && props.usage.contextWindow ? (
+                <ThreadDetailsContext usage={props.usage.contextWindow} />
+              ) : null,
+            machineLoad: visible.machineLoad ? (
+              <ThreadDetailsMachineLoad environmentId={props.environmentId} />
             ) : null,
-          tasks:
-            visible.tasks && props.taskList ? (
-              <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
-            ) : null,
-          usage: visible.usage ? (
-            <ThreadDetailsUsage
-              {...props.usage}
-              environmentId={props.environmentId}
-              cwd={props.gitCwd}
-            />
-          ) : null,
-          context:
-            visible.context && props.usage.contextWindow ? (
-              <ThreadDetailsContext usage={props.usage.contextWindow} />
-            ) : null,
-          machineLoad: visible.machineLoad ? (
-            <ThreadDetailsMachineLoad environmentId={props.environmentId} />
-          ) : null,
-        };
-        return (
-          <>
-            {props.onToggleTerminal || props.onToggleRightPanel || props.isServerThread ? (
-              <div className="flex flex-col border-b border-border/60 p-1.5">
-                {splitPaneSlot !== null ? (
-                  <div className="flex h-7 items-center gap-1 px-2 text-xs text-foreground">
-                    <span className="min-w-0 flex-1 truncate font-medium">
-                      {gt`Split slot ${{ current: splitPaneSlot.index + 1 }}/${{ total: splitPaneSlot.total }}`}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={splitPaneSlot.index <= 0}
-                      aria-label={gt`Move to previous slot`}
-                      onClick={() => moveSplitThread(activeThreadRef, "prev")}
-                      className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded border border-border/80 bg-secondary/60 px-1.5 text-2xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <ArrowLeftIcon className="size-3" aria-hidden />
-                      <T>Prev</T>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={splitPaneSlot.index >= splitPaneSlot.total - 1}
-                      aria-label={gt`Move to next slot`}
-                      onClick={() => moveSplitThread(activeThreadRef, "next")}
-                      className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded border border-border/80 bg-secondary/60 px-1.5 text-2xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <T>Next</T>
-                      <ArrowRightIcon className="size-3" aria-hidden />
-                    </button>
-                  </div>
-                ) : null}
-                {props.isServerThread ? <NewPinnedThreadRow threadRef={activeThreadRef} /> : null}
-                {props.onToggleTerminal ? (
-                  <ThreadDetailsControl
-                    size="xs"
-                    variant="ghost"
-                    part="row"
-                    panel
-                    disabled={props.terminalAvailable === false}
-                    onPointerEnter={
-                      props.terminalAvailable !== false ? preloadThreadTerminalDrawer : undefined
-                    }
-                    onFocus={
-                      props.terminalAvailable !== false ? preloadThreadTerminalDrawer : undefined
-                    }
-                    onClick={props.onToggleTerminal}
-                    aria-pressed={props.terminalOpen}
-                    className={cn(props.terminalOpen && "bg-accent/70 text-foreground")}
-                  >
-                    <PanelBottomIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                    <span
-                      className={cn("ml-0.5 flex-1 text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}
-                    >
-                      <T>Terminal drawer</T>
-                    </span>
-                    {props.terminalOpen ? (
-                      <span className="text-2xs font-medium text-primary">
-                        <T>Open</T>
+          };
+          return (
+            <>
+              {props.onToggleTerminal || props.onToggleRightPanel || props.isServerThread ? (
+                <div className="flex flex-col border-b border-border/60 p-1.5">
+                  {splitPaneSlot !== null ? (
+                    <div className="flex h-7 items-center gap-1 px-2 text-xs text-foreground">
+                      <span className="min-w-0 flex-1 truncate font-medium">
+                        {gt`Split slot ${{ current: splitPaneSlot.index + 1 }}/${{ total: splitPaneSlot.total }}`}
                       </span>
-                    ) : props.terminalShortcutLabel ? (
-                      <span className="text-2xs text-muted-foreground">
-                        {props.terminalShortcutLabel}
-                      </span>
-                    ) : null}
-                  </ThreadDetailsControl>
-                ) : null}
-                {props.onToggleRightPanel ? (
-                  <ThreadDetailsControl
-                    size="xs"
-                    variant="ghost"
-                    part="row"
-                    panel
-                    disabled={props.rightPanelAvailable === false}
-                    onClick={props.onToggleRightPanel}
-                    aria-pressed={props.rightPanelOpen}
-                    className={cn(props.rightPanelOpen && "bg-accent/70 text-foreground")}
-                  >
-                    <PanelRightIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                    <span
-                      className={cn("ml-0.5 flex-1 text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}
-                    >
-                      <T>Right panel</T>
-                    </span>
-                    {props.rightPanelOpen ? (
-                      <span className="text-2xs font-medium text-primary">
-                        <T>Open</T>
-                      </span>
-                    ) : props.rightPanelShortcutLabel ? (
-                      <span className="text-2xs text-muted-foreground">
-                        {props.rightPanelShortcutLabel}
-                      </span>
-                    ) : null}
-                  </ThreadDetailsControl>
-                ) : null}
-              </div>
-            ) : null}
-            <div className="group/details-items">
-              <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
-
-              {/* Shown only when no section above has content, so an emptied card can be refilled. */}
-              <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">
-                <ThreadDetailsControl
-                  size="xs"
-                  variant="ghost"
-                  part="row"
-                  panel
-                  onClick={(event) => {
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    setMenuPosition({ x: rect.left, y: rect.bottom });
-                  }}
-                >
-                  <SlidersHorizontalIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
-                  <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    <T>Choose what to show</T>
-                  </span>
-                </ThreadDetailsControl>
-              </div>
-            </div>
-
-            <Menu
-              open={menuPosition !== null}
-              onOpenChange={(open) => !open && setMenuPosition(null)}
-            >
-              <MenuPopup
-                anchor={
-                  menuPosition
-                    ? {
-                        getBoundingClientRect: () =>
-                          new DOMRect(menuPosition.x, menuPosition.y, 0, 0),
+                      <button
+                        type="button"
+                        disabled={splitPaneSlot.index <= 0}
+                        aria-label={gt`Move to previous slot`}
+                        onClick={() => moveSplitThread(activeThreadRef, "prev")}
+                        className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded border border-border/80 bg-secondary/60 px-1.5 text-2xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <ArrowLeftIcon className="size-3" aria-hidden />
+                        <T>Prev</T>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={splitPaneSlot.index >= splitPaneSlot.total - 1}
+                        aria-label={gt`Move to next slot`}
+                        onClick={() => moveSplitThread(activeThreadRef, "next")}
+                        className="inline-flex h-6 cursor-pointer items-center gap-0.5 rounded border border-border/80 bg-secondary/60 px-1.5 text-2xs font-medium text-foreground transition-colors hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <T>Next</T>
+                        <ArrowRightIcon className="size-3" aria-hidden />
+                      </button>
+                    </div>
+                  ) : null}
+                  {props.isServerThread ? <NewPinnedThreadRow threadRef={activeThreadRef} /> : null}
+                  {props.onToggleTerminal ? (
+                    <ThreadDetailsControl
+                      size="xs"
+                      variant="ghost"
+                      part="row"
+                      panel
+                      disabled={props.terminalAvailable === false}
+                      onPointerEnter={
+                        props.terminalAvailable !== false ? preloadThreadTerminalDrawer : undefined
                       }
-                    : undefined
-                }
-                align="start"
-                side="bottom"
+                      onFocus={
+                        props.terminalAvailable !== false ? preloadThreadTerminalDrawer : undefined
+                      }
+                      onClick={props.onToggleTerminal}
+                      aria-pressed={props.terminalOpen}
+                      className={cn(props.terminalOpen && "bg-accent/70 text-foreground")}
+                    >
+                      <PanelBottomIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                      <span
+                        className={cn("ml-0.5 flex-1 text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}
+                      >
+                        <T>Terminal drawer</T>
+                      </span>
+                      {props.terminalOpen ? (
+                        <span className="text-2xs font-medium text-primary">
+                          <T>Open</T>
+                        </span>
+                      ) : props.terminalShortcutLabel ? (
+                        <span className="text-2xs text-muted-foreground">
+                          {props.terminalShortcutLabel}
+                        </span>
+                      ) : null}
+                    </ThreadDetailsControl>
+                  ) : null}
+                  {props.onToggleRightPanel ? (
+                    <ThreadDetailsControl
+                      size="xs"
+                      variant="ghost"
+                      part="row"
+                      panel
+                      disabled={props.rightPanelAvailable === false}
+                      onClick={props.onToggleRightPanel}
+                      aria-pressed={props.rightPanelOpen}
+                      className={cn(props.rightPanelOpen && "bg-accent/70 text-foreground")}
+                    >
+                      <PanelRightIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
+                      <span
+                        className={cn("ml-0.5 flex-1 text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}
+                      >
+                        <T>Right panel</T>
+                      </span>
+                      {props.rightPanelOpen ? (
+                        <span className="text-2xs font-medium text-primary">
+                          <T>Open</T>
+                        </span>
+                      ) : props.rightPanelShortcutLabel ? (
+                        <span className="text-2xs text-muted-foreground">
+                          {props.rightPanelShortcutLabel}
+                        </span>
+                      ) : null}
+                    </ThreadDetailsControl>
+                  ) : null}
+                </div>
+              ) : null}
+              <div className="group/details-items">
+                <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
+
+                {/* Shown only when no section above has content, so an emptied card can be refilled. */}
+                <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">
+                  <ThreadDetailsControl
+                    size="xs"
+                    variant="ghost"
+                    part="row"
+                    panel
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setMenuPosition({ x: rect.left, y: rect.bottom });
+                    }}
+                  >
+                    <SlidersHorizontalIcon
+                      className={THREAD_DETAILS_PANEL_ICON_CLASS}
+                      aria-hidden
+                    />
+                    <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
+                      <T>Choose what to show</T>
+                    </span>
+                  </ThreadDetailsControl>
+                </div>
+              </div>
+
+              <Menu
+                open={menuPosition !== null}
+                onOpenChange={(open) => !open && setMenuPosition(null)}
               >
-                <ThreadDetailsItemsMenuItems />
-              </MenuPopup>
-            </Menu>
-          </>
-        );
-      }}
-    </ThreadDetailsCard>
+                <MenuPopup
+                  anchor={
+                    menuPosition
+                      ? {
+                          getBoundingClientRect: () =>
+                            new DOMRect(menuPosition.x, menuPosition.y, 0, 0),
+                        }
+                      : undefined
+                  }
+                  align="start"
+                  side="bottom"
+                >
+                  <ThreadDetailsItemsMenuItems />
+                </MenuPopup>
+              </Menu>
+            </>
+          );
+        }}
+      </ThreadDetailsCard>
+      {usageAccessPrompts !== null ? (
+        <UsageAccessDialog
+          prompts={usageAccessPrompts}
+          onOpenChange={(open) => {
+            if (!open) setUsageAccessPrompts(null);
+          }}
+        />
+      ) : null}
+    </>
   );
 }
