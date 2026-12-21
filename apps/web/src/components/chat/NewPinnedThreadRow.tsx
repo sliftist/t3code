@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import { cn, newThreadId } from "../../lib/utils";
 import { pinSplitThread } from "../../splitPaneStore";
-import { readThreadShell } from "../../state/entities";
+import { readProject, readThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -25,13 +25,24 @@ export function NewPinnedThreadRow({ threadRef }: { readonly threadRef: ScopedTh
     if (source === null) return;
     setCreating(true);
     // Only a thread the server has can be pinned, so this one is created before its first message.
+    const project = readProject({
+      environmentId: threadRef.environmentId,
+      projectId: source.projectId,
+    });
+    const folderName = project?.workspaceRoot
+      ?.replace(/[\\/]+$/, "")
+      .trim()
+      .split(/[\\/]/)
+      .pop()
+      ?.trim();
+    const title = folderName || project?.title?.trim() || gt`New thread`;
     const threadId = newThreadId();
     const result = await create({
       environmentId: threadRef.environmentId,
       input: {
         threadId,
         projectId: source.projectId,
-        title: gt`New thread`,
+        title,
         modelSelection: source.modelSelection,
         runtimeMode: source.runtimeMode,
         interactionMode: source.interactionMode,

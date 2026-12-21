@@ -159,7 +159,10 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import { pinSplitThread } from "../splitPaneStore";
-import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
+import {
+  resolveDefaultProviderModelSelection,
+  resolveProjectDefaultProviderModelSelection,
+} from "../providerInstances";
 import { newThreadId } from "../lib/utils";
 import {
   readVisibleThreadShells,
@@ -754,23 +757,45 @@ function OpenCommandPaletteDialog(props: {
     return true;
   };
   const launchEmptyThread = useOrchestrationCommand(threadEnvironment.launchEmpty);
-  const openProjectNewThread = async (projectRef: ScopedProjectRef) => {
+  const folderNameFromPath = (workspaceRoot: string | null | undefined): string | null => {
+    const trimmed = workspaceRoot?.replace(/[\\/]+$/, "").trim();
+    if (!trimmed) return null;
+    const leaf = trimmed.split(/[\\/]/).pop()?.trim();
+    return leaf && leaf.length > 0 ? leaf : null;
+  };
+  const openProjectNewThread = async (
+    projectRef: ScopedProjectRef,
+    projectHint?: Pick<Project, "title" | "workspaceRoot"> | null,
+  ) => {
     if (addProjectDraftId === null) {
       const providers = readEnvironmentProviders(projectRef.environmentId);
       const envSettings = environments.find(
         (entry) => entry.environmentId === projectRef.environmentId,
       )?.serverConfig?.settings;
       const modelSelection = envSettings
-        ? resolveProjectDefaultProviderModelSelection(providers, envSettings, projectRef.projectId)
+        ? (resolveDefaultProviderModelSelection(providers, envSettings.defaultModelSelection) ??
+          resolveProjectDefaultProviderModelSelection(providers, envSettings, projectRef.projectId))
         : null;
       if (modelSelection !== null) {
+        const knownProject =
+          projectHint ??
+          projects.find(
+            (candidate) =>
+              candidate.environmentId === projectRef.environmentId &&
+              candidate.id === projectRef.projectId,
+          ) ??
+          null;
+        const threadTitle =
+          folderNameFromPath(knownProject?.workspaceRoot) ??
+          knownProject?.title?.trim() ??
+          gt`New thread`;
         const threadId = newThreadId();
         const result = await launchEmptyThread({
           environmentId: projectRef.environmentId,
           input: {
             threadId,
             projectId: projectRef.projectId,
-            title: gt`New thread`,
+            title: threadTitle,
             modelSelection,
             runtimeMode: envSettings?.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
             interactionMode: "default",
@@ -792,11 +817,12 @@ function OpenCommandPaletteDialog(props: {
     projectRef: ScopedProjectRef,
     project: EnvironmentProject | null,
     projectOpen: ReturnType<typeof captureProjectOpen>,
+    projectHint?: Pick<Project, "title" | "workspaceRoot"> | null,
   ): Promise<void> => {
     if (!projectOpen.isCurrent()) return;
     if (project !== null && (await moveDraftToAddedProject(project, projectOpen.pathname))) return;
     if (router.latestLocation.pathname === projectOpen.pathname) {
-      await openProjectNewThread(projectRef);
+      await openProjectNewThread(projectRef, project ?? projectHint);
     }
   };
   const openAddedProject = async (
@@ -812,7 +838,7 @@ function OpenCommandPaletteDialog(props: {
             ...created,
             environmentId: projectRef.environmentId,
           });
-    await openSyncedProject(projectRef, project, projectOpen);
+    await openSyncedProject(projectRef, project, projectOpen, created);
   };
   const createNewProject = useNewProject();
   const cloneLookupGeneration = useRef(0);

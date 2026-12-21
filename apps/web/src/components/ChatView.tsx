@@ -1070,6 +1070,15 @@ export default function ChatView(props: ChatViewProps) {
       })
     : null;
   const draftFallback = draftModelResolution?.fallback ? draftModelResolution : null;
+  const draftFolderTitle =
+    fallbackDraftProject?.workspaceRoot
+      ?.replace(/[\\/]+$/, "")
+      .trim()
+      .split(/[\\/]/)
+      .pop()
+      ?.trim() ||
+    fallbackDraftProject?.title?.trim() ||
+    null;
   const localDraftThread = draftThread
     ? buildLocalDraftThread(
         threadId,
@@ -1077,6 +1086,7 @@ export default function ChatView(props: ChatViewProps) {
         (draftFallback ? draftFallback.selection : draftDefaultModelSelection) ??
           NO_PROVIDER_MODEL_SELECTION,
         messages,
+        draftFolderTitle,
       )
     : undefined;
   const isServerThread = serverThread !== null;
