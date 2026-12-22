@@ -434,10 +434,15 @@ export function buildSummarizerPrompt(input: {
     return true;
   };
 
-  const floorIndex = Math.max(0, input.minContextIndex ?? 0);
-  const recentStart = Math.max(floorIndex, input.fromIndex - input.recentContextCount);
-  const recentItems = input.allItems.slice(recentStart, input.fromIndex).filter(filterItem);
-  const newItems = input.allItems.slice(input.fromIndex, input.toIndex + 1).filter(filterItem);
+  const floorPos = input.minContextIndex ?? -Infinity;
+  const recentPool = input.allItems.filter(
+    (item) => item.position >= floorPos && item.position < input.fromIndex && filterItem(item),
+  );
+  const recentItems =
+    input.recentContextCount > 0 ? recentPool.slice(-input.recentContextCount) : [];
+  const newItems = input.allItems.filter(
+    (item) => item.position >= input.fromIndex && item.position <= input.toIndex && filterItem(item),
+  );
 
   const formatList = (items: ReadonlyArray<FormattedTurnItem>, maxChars: number) =>
     items.length === 0
@@ -445,7 +450,7 @@ export function buildSummarizerPrompt(input: {
       : items
           .map(
             (item) =>
-              `[#${item.index} ${item.label}]\n${truncateText(item.body, maxChars)}`,
+              `[#${item.position} ${item.label}]\n${truncateText(item.body, maxChars)}`,
           )
           .join("\n\n");
 
@@ -647,7 +652,7 @@ export function buildCriticPrompt(input: {
   const maxChars = input.maxTranscriptChars ?? 40_000;
   const fullTree = renderTreeForPrompt(input.tree, { pruneDoneAfterSteps: 9999 });
   const transcript = truncateText(
-    input.items.map((item) => `[#${item.index} ${item.label}]\n${item.body}`).join("\n\n"),
+    input.items.map((item) => `[#${item.position} ${item.label}]\n${item.body}`).join("\n\n"),
     maxChars,
   );
   const priorChat =
@@ -657,13 +662,15 @@ export function buildCriticPrompt(input: {
           .join("\n\n")}`
       : "";
 
+  const firstPos = input.items[0]?.position ?? 0;
+  const lastPos = input.items[input.items.length - 1]?.position ?? 0;
   return `You are evaluating the quality of an incremental hierarchical tree summary of a software engineering conversation.
 Compare the generated summary tree against the actual conversation transcript (including thinking and tool calls). Be concrete, cite item numbers like [#12], point out missed subtasks, wrong statuses, hallucinations, or prompt improvements.
 
 === GENERATED SUMMARY TREE ===
 ${fullTree}
 
-=== ACTUAL CONVERSATION TRANSCRIPT (0..${Math.max(0, input.items.length - 1)}) ===
+=== ACTUAL CONVERSATION TRANSCRIPT (#${firstPos}..#${lastPos}) ===
 ${transcript}${priorChat}
 
 === USER QUESTION ===

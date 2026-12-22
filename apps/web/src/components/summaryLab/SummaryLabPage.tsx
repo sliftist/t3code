@@ -102,8 +102,8 @@ type RightTab = "tree" | "prompts" | "critic";
 
 interface SavedThreadSession {
   readonly tree: SummaryTreeState;
-  readonly startIndex: number;
-  readonly cursorIndex: number;
+  readonly startPos: number | null;
+  readonly cursorPos: number | null;
   readonly stepLogs: ReadonlyArray<StepLogEntry>;
   readonly criticMessages: ReadonlyArray<CriticMessage>;
 }
@@ -143,8 +143,8 @@ function readThreadSession(threadKey: string): SavedThreadSession | null {
     if (!parsed || typeof parsed !== "object" || !parsed.tree) return null;
     return {
       tree: parsed.tree,
-      startIndex: typeof parsed.startIndex === "number" ? parsed.startIndex : 0,
-      cursorIndex: typeof parsed.cursorIndex === "number" ? parsed.cursorIndex : 0,
+      startPos: typeof parsed.startPos === "number" ? parsed.startPos : null,
+      cursorPos: typeof parsed.cursorPos === "number" ? parsed.cursorPos : null,
       stepLogs: Array.isArray(parsed.stepLogs) ? parsed.stepLogs : [],
       criticMessages: Array.isArray(parsed.criticMessages) ? parsed.criticMessages : [],
     };
@@ -357,7 +357,7 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
   isInNextChunk,
   isHighlighted,
   isRunning,
-  cursorIndex,
+  cursorPos,
   maxItemChars,
   onStartHere,
   onSummarizeTo,
@@ -369,10 +369,10 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
   readonly isInNextChunk: boolean;
   readonly isHighlighted: boolean;
   readonly isRunning: boolean;
-  readonly cursorIndex: number;
+  readonly cursorPos: number;
   readonly maxItemChars: number;
-  readonly onStartHere: (index: number) => void;
-  readonly onSummarizeTo: (index: number) => void;
+  readonly onStartHere: (position: number) => void;
+  readonly onSummarizeTo: (position: number) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const needsHydration = expanded && item.hasOmittedBody && environmentId !== null;
@@ -420,9 +420,9 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
         <span
           className="font-mono text-[10px] text-muted-foreground"
-          title={`Loaded index #${item.index} (thread position ${item.position})`}
+          title={`Absolute thread position #${item.position}`}
         >
-          #{item.index}
+          #{item.position}
         </span>
         <span
           className={cn(
@@ -501,8 +501,8 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
           {!isRunning ? (
             <button
               type="button"
-              title={`Reset the summary tree and start summarizing from item #${item.index} (ignores earlier items)`}
-              onClick={() => onStartHere(item.index)}
+              title={`Reset the summary tree and start summarizing from #${item.position}`}
+              onClick={() => onStartHere(item.position)}
               className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-amber-500/50 hover:text-amber-300"
             >
               Start here
@@ -511,11 +511,11 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
           {!isBeforeStart && !isSummarized && !isRunning ? (
             <button
               type="button"
-              title={`Immediately run the summarizer in chunks from #${cursorIndex} through #${item.index}`}
-              onClick={() => onSummarizeTo(item.index)}
+              title={`Immediately run the summarizer in chunks from #${cursorPos} through #${item.position}`}
+              onClick={() => onSummarizeTo(item.position)}
               className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-sky-500/50 hover:text-foreground"
             >
-              Summarize to #{item.index}
+              Summarize to #{item.position}
             </button>
           ) : null}
         </div>
@@ -722,24 +722,21 @@ export function SummaryLabPage() {
   const summarizerModel = modelOptions.find((o) => o.key === summarizerModelKey) ?? null;
   const criticModel = modelOptions.find((o) => o.key === criticModelKey) ?? null;
 
-  // Summarizer state (restored from sessionStorage per thread, with optional URL ?start= override)
-  const urlStartIndex = readIntParam(initialParams, "start", -1, 0, 1_000_000);
+  // Summarizer state uses absolute thread item positions (never shifts when loading older pages)
+  const urlStartPos = readIntParam(initialParams, "start", -1, 0, 10_000_000);
   const [tree, setTree] = useState<SummaryTreeState>(
     () => readThreadSession(selectedThreadKey)?.tree ?? EMPTY_SUMMARY_TREE,
   );
-  const [startIndex, setStartIndex] = useState<number>(() =>
-    urlStartIndex >= 0
-      ? urlStartIndex
-      : (readThreadSession(selectedThreadKey)?.startIndex ?? 0),
+  const [startPos, setStartPos] = useState<number | null>(() =>
+    urlStartPos >= 0
+      ? urlStartPos
+      : (readThreadSession(selectedThreadKey)?.startPos ?? null),
   );
-  const [cursorIndex, setCursorIndex] = useState<number>(() => {
+  const [cursorPos, setCursorPos] = useState<number | null>(() => {
     const saved = readThreadSession(selectedThreadKey);
-    if (saved) return Math.max(saved.cursorIndex, urlStartIndex >= 0 ? urlStartIndex : saved.startIndex);
-    return urlStartIndex >= 0 ? urlStartIndex : 0;
-  }); // next unsummarized item index
-  const [startInput, setStartInput] = useState<string>(() =>
-    String(urlStartIndex >= 0 ? urlStartIndex : (readThreadSession(selectedThreadKey)?.startIndex ?? 0)),
-  );
+    if (urlStartPos >= 0) return urlStartPos;
+    return saved?.cursorPos ?? saved?.startPos ?? null;
+  });
   const [chunkSize, setChunkSize] = useState<number>(() =>
     readIntParam(initialParams, "chunk", 5, 1, 100),
   );
@@ -787,7 +784,6 @@ export function SummaryLabPage() {
   } | null>(null);
   const [inspectedStepIndex, setInspectedStepIndex] = useState<number | null>(null);
   const [viewOffset, setViewOffset] = useState<number>(0);
-  const [jumpInput, setJumpInput] = useState<string>("");
 
   // Critic chat state
   const [criticMessages, setCriticMessages] = useState<ReadonlyArray<CriticMessage>>(
@@ -803,7 +799,7 @@ export function SummaryLabPage() {
     if (selectedThreadKey) params.set("thread", selectedThreadKey);
     if (summarizerModelKey) params.set("model", summarizerModelKey);
     if (criticModelKey) params.set("critic", criticModelKey);
-    if (startIndex > 0) params.set("start", String(startIndex));
+    if (startPos !== null) params.set("start", String(startPos));
     if (chunkSize !== 5) params.set("chunk", String(chunkSize));
     if (rightTab !== "tree") params.set("tab", rightTab);
     if (recentContextCount !== 4) params.set("recent", String(recentContextCount));
@@ -823,7 +819,7 @@ export function SummaryLabPage() {
     selectedThreadKey,
     summarizerModelKey,
     criticModelKey,
-    startIndex,
+    startPos,
     chunkSize,
     rightTab,
     recentContextCount,
@@ -850,22 +846,20 @@ export function SummaryLabPage() {
     if (!selectedThreadKey) return;
     writeThreadSession(selectedThreadKey, {
       tree,
-      startIndex,
-      cursorIndex,
+      startPos,
+      cursorPos,
       stepLogs,
       criticMessages,
     });
-  }, [selectedThreadKey, tree, startIndex, cursorIndex, stepLogs, criticMessages]);
+  }, [selectedThreadKey, tree, startPos, cursorPos, stepLogs, criticMessages]);
 
-  const setSummarizationStart = (nextStart: number) => {
-    const clamped = Math.max(0, Math.round(nextStart));
+  const setSummarizationStart = (nextStartPos: number | null) => {
     abortRef.current?.abort();
     abortRef.current = null;
     setIsRunning(false);
     setTree(EMPTY_SUMMARY_TREE);
-    setStartIndex(clamped);
-    setCursorIndex(clamped);
-    setStartInput(String(clamped));
+    setStartPos(nextStartPos);
+    setCursorPos(nextStartPos);
     setStepLogs([]);
     setRunError(null);
     setHighlightedRange(null);
@@ -875,7 +869,7 @@ export function SummaryLabPage() {
   };
 
   const resetSummarizer = () => {
-    setSummarizationStart(startIndex);
+    setSummarizationStart(startPos);
   };
 
   // Restore saved session (or start fresh) when switching threads
@@ -889,38 +883,64 @@ export function SummaryLabPage() {
     setRunError(null);
     setHighlightedRange(null);
     setInspectedStepIndex(null);
+    setViewOffset(0);
     const saved = readThreadSession(selectedThreadKey);
     if (saved) {
       setTree(saved.tree);
-      setStartIndex(saved.startIndex);
-      setCursorIndex(saved.cursorIndex);
-      setStartInput(String(saved.startIndex));
+      setStartPos(saved.startPos);
+      setCursorPos(saved.cursorPos);
       setStepLogs(saved.stepLogs);
       setCriticMessages(saved.criticMessages);
     } else {
       setTree(EMPTY_SUMMARY_TREE);
-      setStartIndex(0);
-      setCursorIndex(0);
-      setStartInput("0");
+      setStartPos(null);
+      setCursorPos(null);
       setStepLogs([]);
       setCriticMessages([]);
     }
   }, [selectedThreadKey]);
 
-  const nextChunkEnd = Math.min(formattedItems.length - 1, cursorIndex + chunkSize - 1);
+  const firstLoadedPos = formattedItems[0]?.position ?? 0;
+  const lastLoadedPos = formattedItems[formattedItems.length - 1]?.position ?? 0;
+  const effectiveStartPos = startPos ?? firstLoadedPos;
+  const effectiveCursorPos = cursorPos ?? effectiveStartPos;
+
+  const remainingItems = useMemo(
+    () => formattedItems.filter((item) => item.position >= effectiveCursorPos),
+    [formattedItems, effectiveCursorPos],
+  );
+  const nextChunkItems = useMemo(
+    () => remainingItems.slice(0, chunkSize),
+    [remainingItems, chunkSize],
+  );
+  const nextChunkFromPos = nextChunkItems[0]?.position ?? effectiveCursorPos;
+  const nextChunkToPos =
+    nextChunkItems[nextChunkItems.length - 1]?.position ?? effectiveCursorPos;
+
+  const summarizedItemCount = useMemo(
+    () =>
+      formattedItems.filter(
+        (item) => item.position >= effectiveStartPos && item.position < effectiveCursorPos,
+      ).length,
+    [formattedItems, effectiveStartPos, effectiveCursorPos],
+  );
+  const eligibleItemCount = useMemo(
+    () => formattedItems.filter((item) => item.position >= effectiveStartPos).length,
+    [formattedItems, effectiveStartPos],
+  );
 
   const previewNextPrompt = useMemo(() => {
-    if (formattedItems.length === 0 || cursorIndex >= formattedItems.length) {
-      return "(all loaded items have been summarized)";
+    if (nextChunkItems.length === 0) {
+      return "(all loaded items from start have been summarized)";
     }
     return buildSummarizerPrompt({
       systemPrompt,
       stepPromptTemplate,
       tree,
       allItems: formattedItems,
-      fromIndex: cursorIndex,
-      toIndex: nextChunkEnd,
-      minContextIndex: startIndex,
+      fromIndex: nextChunkFromPos,
+      toIndex: nextChunkToPos,
+      minContextIndex: effectiveStartPos,
       recentContextCount,
       pruneDoneAfterSteps,
       maxItemChars,
@@ -932,9 +952,10 @@ export function SummaryLabPage() {
     stepPromptTemplate,
     tree,
     formattedItems,
-    cursorIndex,
-    nextChunkEnd,
-    startIndex,
+    nextChunkItems.length,
+    nextChunkFromPos,
+    nextChunkToPos,
+    effectiveStartPos,
     recentContextCount,
     pruneDoneAfterSteps,
     maxItemChars,
@@ -944,8 +965,8 @@ export function SummaryLabPage() {
 
   const runChunk = async (
     currentTree: SummaryTreeState,
-    fromIndex: number,
-    toIndex: number,
+    fromPos: number,
+    toPos: number,
     signal: AbortSignal,
   ): Promise<{ nextTree: SummaryTreeState; log: StepLogEntry } | null> => {
     if (!summarizerModel) {
@@ -957,9 +978,9 @@ export function SummaryLabPage() {
       stepPromptTemplate,
       tree: currentTree,
       allItems: formattedItems,
-      fromIndex,
-      toIndex,
-      minContextIndex: startIndex,
+      fromIndex: fromPos,
+      toIndex: toPos,
+      minContextIndex: effectiveStartPos,
       recentContextCount,
       pruneDoneAfterSteps,
       maxItemChars,
@@ -977,12 +998,12 @@ export function SummaryLabPage() {
     });
     const parsed = parseSummaryDelta(result.text);
     const nextTree = parsed.delta
-      ? applySummaryDelta(currentTree, parsed.delta, { fromIndex, toIndex })
+      ? applySummaryDelta(currentTree, parsed.delta, { fromIndex: fromPos, toIndex: toPos })
       : currentTree;
     const log: StepLogEntry = {
       step: currentTree.stepCount + 1,
-      fromIndex,
-      toIndex,
+      fromIndex: fromPos,
+      toIndex: toPos,
       modelLabel: summarizerModel.label,
       prompt,
       rawResponse: result.text,
@@ -993,9 +1014,12 @@ export function SummaryLabPage() {
     return { nextTree, log };
   };
 
-  const handleStepTo = async (targetEndIndex: number) => {
+  const handleStepTo = async (targetEndPos: number) => {
     if (isRunning || !summarizerModel) return;
-    if (cursorIndex >= formattedItems.length || targetEndIndex < cursorIndex) return;
+    const toProcess = formattedItems.filter(
+      (item) => item.position >= effectiveCursorPos && item.position <= targetEndPos,
+    );
+    if (toProcess.length === 0) return;
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -1003,18 +1027,22 @@ export function SummaryLabPage() {
     setRunError(null);
 
     let workingTree = tree;
-    let workingCursor = cursorIndex;
+    let offset = 0;
 
     try {
-      while (workingCursor <= targetEndIndex && workingCursor < formattedItems.length) {
+      while (offset < toProcess.length) {
         if (controller.signal.aborted) break;
-        const end = Math.min(targetEndIndex, workingCursor + chunkSize - 1, formattedItems.length - 1);
-        const outcome = await runChunk(workingTree, workingCursor, end, controller.signal);
+        const batch = toProcess.slice(offset, offset + chunkSize);
+        const batchFromPos = batch[0]!.position;
+        const batchToPos = batch[batch.length - 1]!.position;
+        const outcome = await runChunk(workingTree, batchFromPos, batchToPos, controller.signal);
         if (!outcome) break;
         workingTree = outcome.nextTree;
-        workingCursor = end + 1;
+        offset += batch.length;
+        const nextPos =
+          offset < toProcess.length ? toProcess[offset]!.position : batchToPos + 1;
         setTree(workingTree);
-        setCursorIndex(workingCursor);
+        setCursorPos(nextPos);
         setStepLogs((prev) => [...prev, outcome.log]);
         if (outcome.log.error) {
           setRunError(`Step ${outcome.log.step} parse error: ${outcome.log.error}`);
@@ -1040,10 +1068,14 @@ export function SummaryLabPage() {
     const nextHistory = [...criticMessages, userMsg];
     setCriticMessages(nextHistory);
     try {
-      const summarizedItems = formattedItems.slice(startIndex, Math.max(cursorIndex, startIndex + 1));
+      const summarizedItems = formattedItems.filter(
+        (item) => item.position >= effectiveStartPos && item.position < effectiveCursorPos,
+      );
+      const criticItems =
+        summarizedItems.length > 0 ? summarizedItems : nextChunkItems;
       const prompt = buildCriticPrompt({
         tree,
-        items: summarizedItems,
+        items: criticItems,
         history: criticMessages.map((m) => ({ role: m.role, text: m.text })),
         question,
       });
@@ -1117,8 +1149,8 @@ export function SummaryLabPage() {
     [displayedChatItems, clampedViewOffset],
   );
 
-  const jumpToItemIndex = (targetItemIndex: number) => {
-    const pos = displayedChatItems.findIndex((item) => item.index >= targetItemIndex);
+  const jumpToItemPosition = (targetPosition: number) => {
+    const pos = displayedChatItems.findIndex((item) => item.position >= targetPosition);
     if (pos >= 0) {
       setViewOffset(Math.max(0, pos - 4));
     }
@@ -1140,22 +1172,20 @@ export function SummaryLabPage() {
 
   const totalVisibleInThread = selectedThread?.visibleItemCount ?? formattedItems.length;
   const unloadedOlderCount = Math.max(0, totalVisibleInThread - formattedItems.length);
-  const nextStepCount = Math.max(0, Math.min(chunkSize, formattedItems.length - cursorIndex));
+  const nextStepCount = nextChunkItems.length;
 
   const nextChunkStats = useMemo(() => {
-    if (formattedItems.length === 0 || cursorIndex >= formattedItems.length) {
+    if (nextChunkItems.length === 0) {
       return { newChars: 0, promptChars: 0 };
     }
     let newChars = 0;
-    for (let i = cursorIndex; i <= nextChunkEnd; i++) {
-      const item = formattedItems[i];
-      if (!item) continue;
+    for (const item of nextChunkItems) {
       if (!includeThinking && item.role === "thinking") continue;
       if (!includeTools && item.role === "tool") continue;
       newChars += Math.min(item.body.length, maxItemChars);
     }
     return { newChars, promptChars: previewNextPrompt.length };
-  }, [formattedItems, cursorIndex, nextChunkEnd, includeThinking, includeTools, maxItemChars, previewNextPrompt]);
+  }, [nextChunkItems, includeThinking, includeTools, maxItemChars, previewNextPrompt]);
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
@@ -1229,29 +1259,6 @@ export function SummaryLabPage() {
 
         {/* Step controls */}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const num = Number(startInput);
-              if (Number.isFinite(num) && num >= 0) {
-                const target = Math.round(num);
-                setSummarizationStart(target);
-                jumpToItemIndex(target);
-              }
-            }}
-            className="flex items-center gap-1"
-            title="Item index where summarization starts (press Enter to reset tree and start from this item)"
-          >
-            <span className="text-[11px] text-muted-foreground">Start #:</span>
-            <input
-              type="number"
-              min={0}
-              value={startInput}
-              onChange={(e) => setStartInput(e.target.value)}
-              className="h-7 w-16 rounded border border-border/70 bg-background px-1.5 font-mono text-xs text-foreground outline-none focus:border-amber-500/60"
-            />
-          </form>
-
           <label
             className="flex items-center gap-1 text-[11px] text-muted-foreground"
             title="Number of conversation items sent to the summarizer in each model call"
@@ -1287,9 +1294,9 @@ export function SummaryLabPage() {
                 type="button"
                 size="xs"
                 variant="default"
-                disabled={cursorIndex >= formattedItems.length || !summarizerModel}
-                title={`Immediately run the summarizer on the next ${nextStepCount} items (#${cursorIndex}–#${Math.max(cursorIndex, nextChunkEnd)}): ~${estimateTokensFromChars(nextChunkStats.newChars).toLocaleString()} new content tok · ~${estimateTokensFromChars(nextChunkStats.promptChars).toLocaleString()} total prompt tok (${nextChunkStats.promptChars.toLocaleString()} chars)`}
-                onClick={() => void handleStepTo(nextChunkEnd)}
+                disabled={nextStepCount === 0 || !summarizerModel}
+                title={`Immediately run the summarizer on the next ${nextStepCount} items (#${nextChunkFromPos}–#${nextChunkToPos}): ~${estimateTokensFromChars(nextChunkStats.newChars).toLocaleString()} new content tok · ~${estimateTokensFromChars(nextChunkStats.promptChars).toLocaleString()} total prompt tok (${nextChunkStats.promptChars.toLocaleString()} chars)`}
+                onClick={() => void handleStepTo(nextChunkToPos)}
               >
                 <PlayIcon className="mr-1 size-3" />
                 Run +{nextStepCount}
@@ -1299,9 +1306,9 @@ export function SummaryLabPage() {
                 type="button"
                 size="xs"
                 variant="outline"
-                disabled={cursorIndex >= formattedItems.length || !summarizerModel}
-                title={`Immediately run the summarizer in chunks of ${chunkSize} across all remaining loaded items (#${cursorIndex}–#${Math.max(0, formattedItems.length - 1)})`}
-                onClick={() => void handleStepTo(formattedItems.length - 1)}
+                disabled={nextStepCount === 0 || !summarizerModel}
+                title={`Immediately run the summarizer in chunks of ${chunkSize} across all remaining loaded items (#${effectiveCursorPos}–#${lastLoadedPos})`}
+                onClick={() => void handleStepTo(lastLoadedPos)}
               >
                 Run all
               </Button>
@@ -1312,7 +1319,7 @@ export function SummaryLabPage() {
             type="button"
             size="xs"
             variant="ghost"
-            title={`Clear the summary tree, delta history, evaluator chat, and reset cursor back to Start #${startIndex}`}
+            title={`Clear the summary tree, delta history, evaluator chat, and reset back to #${effectiveStartPos}`}
             onClick={resetSummarizer}
           >
             <RotateCcwIcon className="mr-1 size-3" />
@@ -1327,10 +1334,10 @@ export function SummaryLabPage() {
           <span>
             Summarized:{" "}
             <strong className="text-foreground">
-              {startIndex > 0 ? `#${startIndex}→#${cursorIndex}` : cursorIndex} /{" "}
-              {formattedItems.length}
+              {summarizedItemCount} / {eligibleItemCount}
             </strong>{" "}
-            loaded{unloadedOlderCount > 0 ? ` (${totalVisibleInThread} total)` : ""} ·{" "}
+            from #{effectiveStartPos}
+            {unloadedOlderCount > 0 ? ` (${totalVisibleInThread.toLocaleString()} total)` : ""} ·{" "}
             {tree.stepCount} steps, {tree.nodes.length} nodes
           </span>
           {loadedTimeSpan.earliest !== null && loadedTimeSpan.latest !== null ? (
@@ -1384,14 +1391,14 @@ export function SummaryLabPage() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card/30 px-3 py-1.5">
             <span className="text-xs font-medium text-muted-foreground">
               Transcript{" "}
-              {displayedChatItems.length > 0 ? (
+              {windowedChatItems.length > 0 ? (
                 <span className="font-mono text-[11px] text-foreground">
-                  #{windowedChatItems[0]?.index ?? 0}–#
-                  {windowedChatItems[windowedChatItems.length - 1]?.index ?? 0}
+                  #{windowedChatItems[0]!.position}–#
+                  {windowedChatItems[windowedChatItems.length - 1]!.position}
                 </span>
               ) : null}{" "}
               <span className="text-[11px]">
-                ({displayedChatItems.length.toLocaleString()} shown)
+                ({displayedChatItems.length.toLocaleString()} loaded)
               </span>
             </span>
             <div className="flex flex-wrap items-center gap-1">
@@ -1442,34 +1449,6 @@ export function SummaryLabPage() {
               >
                 »
               </button>
-              <button
-                type="button"
-                title={`Jump window to current summarizer cursor (#${cursorIndex})`}
-                onClick={() => jumpToItemIndex(cursorIndex)}
-                className="rounded border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-300 hover:bg-sky-500/20"
-              >
-                Cursor #{cursorIndex}
-              </button>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const num = Number(jumpInput);
-                  if (Number.isFinite(num) && num >= 0) {
-                    jumpToItemIndex(Math.round(num));
-                  }
-                }}
-                className="inline-flex items-center"
-              >
-                <input
-                  type="number"
-                  min={0}
-                  value={jumpInput}
-                  onChange={(e) => setJumpInput(e.target.value)}
-                  placeholder="Jump #"
-                  title="Type an item # and press Enter to jump to it"
-                  className="h-5 w-16 rounded border border-border/60 bg-background px-1.5 font-mono text-[10px] outline-none focus:border-sky-500/60"
-                />
-              </form>
               {highlightedRange ? (
                 <button
                   type="button"
@@ -1537,29 +1516,28 @@ export function SummaryLabPage() {
             ) : (
               windowedChatItems.map((item) => (
                 <TranscriptItemCard
-                  key={`${item.id}-${item.index}`}
+                  key={`${item.id}-${item.position}`}
                   item={item}
                   environmentId={selectedRef?.environmentId ?? null}
-                  isBeforeStart={item.index < startIndex}
-                  isSummarized={item.index >= startIndex && item.index < cursorIndex}
+                  isBeforeStart={item.position < effectiveStartPos}
+                  isSummarized={
+                    item.position >= effectiveStartPos && item.position < effectiveCursorPos
+                  }
                   isInNextChunk={
-                    item.index >= cursorIndex &&
-                    item.index <= nextChunkEnd &&
-                    cursorIndex < formattedItems.length
+                    nextChunkItems.length > 0 &&
+                    item.position >= nextChunkFromPos &&
+                    item.position <= nextChunkToPos
                   }
                   isHighlighted={
                     highlightedRange !== null &&
-                    item.index >= highlightedRange.from &&
-                    item.index <= highlightedRange.to
+                    item.position >= highlightedRange.from &&
+                    item.position <= highlightedRange.to
                   }
                   isRunning={isRunning}
-                  cursorIndex={cursorIndex}
+                  cursorPos={effectiveCursorPos}
                   maxItemChars={maxItemChars}
-                  onStartHere={(idx) => {
-                    setSummarizationStart(idx);
-                    jumpToItemIndex(idx);
-                  }}
-                  onSummarizeTo={(idx) => void handleStepTo(idx)}
+                  onStartHere={(pos) => setSummarizationStart(pos)}
+                  onSummarizeTo={(pos) => void handleStepTo(pos)}
                 />
               ))
             )}
@@ -1662,7 +1640,7 @@ export function SummaryLabPage() {
                       depth={0}
                       onSelectRange={(from, to) => {
                         setHighlightedRange({ from, to });
-                        jumpToItemIndex(from);
+                        jumpToItemPosition(from);
                       }}
                     />
                   ))
@@ -1821,7 +1799,7 @@ export function SummaryLabPage() {
                   <div className="font-medium text-muted-foreground">
                     {inspectedStep
                       ? `Exact Prompt Sent for Step ${inspectedStep.step} (#${inspectedStep.fromIndex}–#${inspectedStep.toIndex})`
-                      : `Exact Prompt Preview for Next Step (#${cursorIndex}–#${Math.max(cursorIndex, nextChunkEnd)})`}
+                      : `Exact Prompt Preview for Next Step (#${nextChunkFromPos}–#${nextChunkToPos})`}
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-[10px] text-muted-foreground">
@@ -1897,8 +1875,8 @@ export function SummaryLabPage() {
                 {criticMessages.length === 0 ? (
                   <div className="py-10 text-center text-xs text-muted-foreground">
                     <MessageSquareIcon className="mx-auto mb-2 size-5 opacity-60" />
-                    Ask a smarter model to audit the generated summary tree against the full
-                    conversation transcript (0..{Math.max(0, cursorIndex - 1)}).
+                    Ask a smarter model to audit the generated summary tree against the summarized
+                    transcript (#{effectiveStartPos}..#{Math.max(effectiveStartPos, effectiveCursorPos - 1)}).
                   </div>
                 ) : (
                   criticMessages.map((msg, index) => (
