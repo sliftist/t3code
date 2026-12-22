@@ -71,7 +71,9 @@ The most common defect in this repo is a change that works on the path you teste
 - Keep shared provider preferences in sync across `10.0.0.50`, `10.0.0.188`, and `10.0.0.200` unless the user names a narrower scope. Verify the effective settings on each host.
 - Assume the user keeps the main chat pane collapsed. Open chats launched from the project picker as pinned split panes so they are visible.
 - Use a separate checkout only when explicitly requested or required by a specific task. For routine edits, skip the push-then-pull deployment cycle. If the live branch has diverged or a push is rejected because the remote advanced, identify the incoming commits and ask before integrating them into the live checkout.
-- Get explicit approval before any write or Git operation in the live checkout that would restart T3 Code. Vite hot-reloads frontend-only changes. The backend dev watcher restarts the process when watched source or package files change, including tests under a watched `src` directory. Check `apps/server/scripts/dev.ts` when unsure whether a path is watched.
+- **Frontend changes (`apps/web`) go live by themselves.** Save the file in `/root/t3code` and Vite hot-reloads it. Just make the change: no approval, no restart, no deployment, and never a reason to hold work back. This is the normal case.
+- **Never restart T3 Code yourself.** Hot reload is why you do not need to. The one exception to "just save it" is a file the backend watcher watches: saving anything in `apps/server/src` or `packages/*/src` (tests too), or one of their `package.json` files, restarts the backend and cuts off running threads. Ask before saving one of those, and only those. The list is in `apps/server/scripts/dev.ts`.
+- A visual change is done when you have looked at it rendered, not when it compiles. Check that it shows on the element the user named and that nothing is drawn over it.
 
 ## Dev servers and test data
 

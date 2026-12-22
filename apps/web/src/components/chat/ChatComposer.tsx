@@ -5026,6 +5026,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               isDragOverComposer ? "bg-accent/45 ring-1 ring-inset ring-primary/70" : null,
               projectSelectionRequired ? "opacity-75" : null,
               composerProviderState.composerSurfaceClassName,
+              // Typing goes here: the caret alone is too small to tell among several panes.
+              'has-[[data-testid="composer-editor"]:focus-within]:outline-3 has-[[data-testid="composer-editor"]:focus-within]:outline-primary',
             )}
           >
             {showCollapsedMobilePromptRow ? (
