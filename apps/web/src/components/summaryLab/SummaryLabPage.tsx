@@ -4,6 +4,7 @@ import type {
   ModelSelection,
   ProviderInstanceId,
   ServerProvider,
+  ServerProviderModelPricing,
 } from "@t3tools/contracts";
 import type { ScopedThreadRef } from "@t3tools/client-runtime/state/models";
 import {
@@ -73,6 +74,7 @@ interface ModelOption {
   readonly driver: string;
   readonly model: string;
   readonly label: string;
+  readonly pricing?: ServerProviderModelPricing;
 }
 
 interface StepLogEntry {
@@ -85,6 +87,11 @@ interface StepLogEntry {
   readonly delta: SummaryTreeDelta | null;
   readonly error: string | null;
   readonly durationMs: number;
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly estimatedCostUsd?: number | null;
+  readonly treeBefore?: SummaryTreeState;
+  readonly summarizedRangeBefore?: PositionRange | null;
 }
 
 interface CriticMessage {
@@ -98,7 +105,7 @@ const STORAGE_SYSTEM_PROMPT = "t3code.summaryLab.systemPrompt.v1";
 const STORAGE_STEP_PROMPT = "t3code.summaryLab.stepPrompt.v1";
 const SESSION_PREFIX = "t3code.summaryLab.session.v1:";
 
-type RightTab = "tree" | "prompts" | "critic";
+type RightTab = "tree" | "runs" | "prompts" | "critic";
 
 interface PositionRange {
   readonly fromPos: number;
@@ -136,7 +143,7 @@ function readBoolParam(params: URLSearchParams, key: string, fallback: boolean):
 
 function readTabParam(params: URLSearchParams): RightTab {
   const raw = params.get("tab");
-  if (raw === "tree" || raw === "prompts" || raw === "critic") return raw;
+  if (raw === "tree" || raw === "runs" || raw === "prompts" || raw === "critic") return raw;
   return "tree";
 }
 
@@ -234,6 +241,26 @@ function formatCompactTokens(chars: number): string {
   return `~${formatCompactCount(estimateTokensFromChars(chars))} tok`;
 }
 
+function estimateCostUsd(
+  inputTokens: number,
+  outputTokens: number,
+  pricing: ServerProviderModelPricing | undefined,
+): number | null {
+  if (!pricing) return null;
+  return (
+    (inputTokens * pricing.inputPerMillionUsd + outputTokens * pricing.outputPerMillionUsd) /
+    1_000_000
+  );
+}
+
+function formatUsdCost(cost: number | null | undefined): string {
+  if (cost === null || cost === undefined || !Number.isFinite(cost)) return "n/a";
+  if (cost === 0) return "$0";
+  if (cost < 0.0001) return "<$0.0001";
+  if (cost < 0.01) return `$${cost.toFixed(4)}`;
+  return `$${cost.toFixed(3)}`;
+}
+
 function readStoredString(key: string, fallback: string): string {
   try {
     const val = window.localStorage.getItem(key);
@@ -254,6 +281,7 @@ function collectModelOptions(providers: ReadonlyArray<ServerProvider>): ModelOpt
         driver: provider.driver,
         model: model.slug,
         label: `${provider.displayName ?? provider.instanceId} / ${model.name || model.slug}`,
+        ...(model.pricing ? { pricing: model.pricing } : {}),
       });
     }
   }
@@ -511,13 +539,13 @@ function SummaryTreeBranch({
   node,
   childrenByParent,
   activeNodeId,
-  depth,
+  isLast,
   onSelectRange,
 }: {
   readonly node: SummaryTreeNode;
   readonly childrenByParent: ReadonlyMap<string | null, ReadonlyArray<SummaryTreeNode>>;
   readonly activeNodeId: string | null;
-  readonly depth: number;
+  readonly isLast: boolean;
   readonly onSelectRange: (fromIndex: number, toIndex: number) => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -526,21 +554,36 @@ function SummaryTreeBranch({
   const isActive = node.id === activeNodeId;
 
   return (
-    <div className={cn(depth > 0 && "ml-4 border-l border-border/60 pl-3")}>
+    <li className="relative pl-5">
+      {/* Vertical trunk line continuing to next sibling (or stopping at branch elbow for last child) */}
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute left-1.5 top-0 w-px bg-border/80",
+          isLast ? "h-3.5" : "bottom-0",
+        )}
+      />
+      {/* Horizontal elbow connector into this tree node */}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute left-1.5 top-3.5 h-px w-3.5 bg-border/80"
+      />
+
       <div
         className={cn(
-          "mb-1.5 rounded-lg border px-3 py-2 transition-colors",
+          "group rounded-md px-2 py-1.5 transition-colors",
           isActive
-            ? "border-sky-500/60 bg-sky-500/[0.08]"
-            : "border-border/70 bg-card/60 hover:bg-card",
+            ? "bg-sky-500/12 ring-1 ring-sky-500/50"
+            : "hover:bg-accent/40",
         )}
       >
-        <div className="flex items-start gap-2">
+        <div className="flex items-start gap-1.5">
           {children.length > 0 ? (
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
-              className="mt-0.5 text-muted-foreground hover:text-foreground"
+              className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
+              title={collapsed ? "Expand subtree" : "Collapse subtree"}
             >
               {collapsed ? (
                 <ChevronRightIcon className="size-3.5" />
@@ -548,15 +591,14 @@ function SummaryTreeBranch({
                 <ChevronDownIcon className="size-3.5" />
               )}
             </button>
-          ) : (
-            <span className="mt-0.5 shrink-0">{badge.icon}</span>
-          )}
+          ) : null}
+          <span className="mt-0.5 shrink-0">{badge.icon}</span>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="font-mono text-[11px] text-muted-foreground">{node.id}</span>
+              <span className="font-mono text-[10px] text-muted-foreground">{node.id}</span>
               <span
                 className={cn(
-                  "text-sm font-medium text-foreground",
+                  "text-xs font-semibold text-foreground",
                   node.status === "dropped" && "line-through opacity-60",
                 )}
               >
@@ -564,15 +606,20 @@ function SummaryTreeBranch({
               </span>
               <span
                 className={cn(
-                  "rounded border px-1.5 py-0 text-[10px] font-medium",
+                  "rounded border px-1 py-0 text-[10px] font-medium leading-tight",
                   badge.className,
                 )}
               >
                 {badge.label}
               </span>
               {isActive ? (
-                <span className="rounded bg-sky-500/25 px-1.5 py-0 text-[10px] font-semibold text-sky-200">
+                <span className="rounded bg-sky-500/25 px-1 py-0 text-[10px] font-semibold leading-tight text-sky-200">
                   ACTIVE
+                </span>
+              ) : null}
+              {children.length > 0 && collapsed ? (
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  (+{children.length})
                 </span>
               ) : null}
               {node.sourceRange ? (
@@ -581,39 +628,40 @@ function SummaryTreeBranch({
                   onClick={() =>
                     onSelectRange(node.sourceRange!.fromIndex, node.sourceRange!.toIndex)
                   }
-                  className="ml-auto rounded border border-border/60 px-1.5 py-0 font-mono text-[10px] text-muted-foreground hover:border-foreground/40 hover:text-foreground"
-                  title="Highlight source items in chat"
+                  className="ml-auto rounded border border-border/60 px-1.5 py-0 font-mono text-[10px] text-muted-foreground hover:border-sky-500/50 hover:text-foreground"
+                  title="Jump transcript window to these source items"
                 >
                   #{node.sourceRange.fromIndex}–#{node.sourceRange.toIndex}
                 </button>
               ) : null}
             </div>
             {node.summary ? (
-              <p className="mt-1 text-xs leading-relaxed text-foreground/85">{node.summary}</p>
+              <p className="mt-0.5 text-[11px] leading-snug text-foreground/80">{node.summary}</p>
             ) : null}
             {node.details ? (
-              <p className="mt-1 rounded bg-muted/40 px-2 py-1 font-mono text-[11px] text-muted-foreground">
+              <p className="mt-1 rounded bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
                 {node.details}
               </p>
             ) : null}
           </div>
         </div>
       </div>
+
       {!collapsed && children.length > 0 ? (
-        <div className="mt-1">
-          {children.map((child) => (
+        <ul className="mt-0.5 space-y-0.5">
+          {children.map((child, idx) => (
             <SummaryTreeBranch
               key={child.id}
               node={child}
               childrenByParent={childrenByParent}
               activeNodeId={activeNodeId}
-              depth={depth + 1}
+              isLast={idx === children.length - 1}
               onSelectRange={onSelectRange}
             />
           ))}
-        </div>
+        </ul>
       ) : null}
-    </div>
+    </li>
   );
 }
 
@@ -833,7 +881,7 @@ export function SummaryLabPage() {
     criticMessages,
   ]);
 
-  const resetSummarizer = () => {
+  const clearAll = () => {
     abortRef.current?.abort();
     abortRef.current = null;
     setIsRunning(false);
@@ -843,7 +891,50 @@ export function SummaryLabPage() {
     setRunError(null);
     setInspectedStepIndex(null);
     setCriticMessages([]);
+    setWindowFromPos(null);
+    setWindowToPos(null);
     clearThreadSession(selectedThreadKey);
+  };
+
+  const undoFromStep = (stepIndex: number) => {
+    const target = stepLogs[stepIndex];
+    if (!target) return;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsRunning(false);
+    setRunError(null);
+    setInspectedStepIndex(null);
+    if (target.treeBefore) {
+      setTree(target.treeBefore);
+    } else {
+      // Fallback for older saved logs without snapshots: replay deltas 0..stepIndex-1
+      let rebuilt = EMPTY_SUMMARY_TREE;
+      for (let i = 0; i < stepIndex; i++) {
+        const entry = stepLogs[i]!;
+        if (entry.delta) {
+          rebuilt = applySummaryDelta(rebuilt, entry.delta, {
+            fromIndex: entry.fromIndex,
+            toIndex: entry.toIndex,
+          });
+        }
+      }
+      setTree(rebuilt);
+    }
+    if (target.summarizedRangeBefore !== undefined) {
+      setSummarizedRange(target.summarizedRangeBefore);
+    } else if (stepIndex === 0) {
+      setSummarizedRange(null);
+    } else {
+      const kept = stepLogs.slice(0, stepIndex);
+      setSummarizedRange({
+        fromPos: Math.min(...kept.map((l) => l.fromIndex)),
+        toPos: Math.max(...kept.map((l) => l.toIndex)),
+      });
+    }
+    setStepLogs((prev) => prev.slice(0, stepIndex));
+    // Snap the transcript window straight back to the undone run's range so it's ready to re-run
+    setWindowFromPos(target.fromIndex);
+    setWindowToPos(target.toIndex);
   };
 
   // Restore saved session (or start fresh) when switching threads
@@ -1034,6 +1125,9 @@ export function SummaryLabPage() {
       const nextTree = parsed.delta
         ? applySummaryDelta(tree, parsed.delta, { fromIndex: fromPos, toIndex: toPos })
         : tree;
+      const inputTokens = estimateTokensFromChars(prompt.length);
+      const outputTokens = estimateTokensFromChars(result.text.length);
+      const costUsd = estimateCostUsd(inputTokens, outputTokens, summarizerModel.pricing);
       const log: StepLogEntry = {
         step: tree.stepCount + 1,
         fromIndex: fromPos,
@@ -1044,6 +1138,11 @@ export function SummaryLabPage() {
         delta: parsed.delta,
         error: parsed.error,
         durationMs: result.durationMs,
+        inputTokens,
+        outputTokens,
+        estimatedCostUsd: costUsd,
+        treeBefore: tree,
+        summarizedRangeBefore: summarizedRange,
       };
       setTree(nextTree);
       setStepLogs((prev) => [...prev, log]);
@@ -1177,6 +1276,29 @@ export function SummaryLabPage() {
     return { newChars, promptChars: previewNextPrompt.length };
   }, [activeWindowItems, includeThinking, includeTools, maxItemChars, previewNextPrompt]);
 
+  const runTotals = useMemo(() => {
+    let totalIn = 0;
+    let totalOut = 0;
+    let totalCost = 0;
+    let hasCost = false;
+    let totalDurationMs = 0;
+    for (const log of stepLogs) {
+      totalIn += log.inputTokens ?? estimateTokensFromChars(log.prompt.length);
+      totalOut += log.outputTokens ?? estimateTokensFromChars(log.rawResponse.length);
+      totalDurationMs += log.durationMs;
+      if (typeof log.estimatedCostUsd === "number") {
+        totalCost += log.estimatedCostUsd;
+        hasCost = true;
+      }
+    }
+    return {
+      totalIn,
+      totalOut,
+      totalCost: hasCost ? totalCost : null,
+      totalDurationMs,
+    };
+  }, [stepLogs]);
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
       {/* Top Toolbar */}
@@ -1308,11 +1430,11 @@ export function SummaryLabPage() {
             type="button"
             size="xs"
             variant="ghost"
-            title="Clear the summary tree, summarized range, delta history, and evaluator chat (keeps your current Start/End window)"
-            onClick={resetSummarizer}
+            title="Clear everything: reset tree, all runs/deltas, evaluator chat, and move Start/End back to the very beginning of the conversation"
+            onClick={clearAll}
           >
             <RotateCcwIcon className="mr-1 size-3" />
-            Reset
+            Clear
           </Button>
         </div>
       </div>
@@ -1547,9 +1669,9 @@ export function SummaryLabPage() {
           </div>
         </div>
 
-        {/* RIGHT: Tree / Prompts / Critic Tabs */}
+        {/* RIGHT: Tree / Runs & Deltas / Prompts / Critic Tabs */}
         <div className="flex min-h-0 flex-col">
-          <div className="flex items-center gap-1 border-b border-border/60 bg-card/30 px-3 py-1.5">
+          <div className="flex flex-wrap items-center gap-1 border-b border-border/60 bg-card/30 px-3 py-1.5">
             <button
               type="button"
               onClick={() => setRightTab("tree")}
@@ -1561,7 +1683,20 @@ export function SummaryLabPage() {
               )}
             >
               <GitBranchIcon className="size-3.5" />
-              Tree &amp; Deltas ({tree.nodes.length})
+              Tree ({tree.nodes.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("runs")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
+                rightTab === "runs"
+                  ? "bg-accent text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <HistoryIcon className="size-3.5" />
+              Runs &amp; Deltas ({stepLogs.length})
             </button>
             <button
               type="button"
@@ -1587,101 +1722,241 @@ export function SummaryLabPage() {
               )}
             >
               <SparklesIcon className="size-3.5" />
-              Evaluator Chat ({criticMessages.length})
+              Evaluator ({criticMessages.length})
             </button>
           </div>
 
-          {/* TAB 1: TREE & DELTAS */}
+          {/* TAB 1: PURE TREE VIEW */}
           {rightTab === "tree" ? (
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
-              {/* Goal banner */}
-              <div className="rounded-lg border border-border/70 bg-card/60 px-3 py-2.5">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Overarching Goal
+            <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {!tree.goal && rootNodes.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border/60 py-12 text-center text-xs text-muted-foreground">
+                  No summary tree yet — click <strong>Run</strong> in the toolbar to summarize the
+                  current transcript window.
                 </div>
-                <div className="mt-1 text-sm font-medium text-foreground">
-                  {tree.goal || (
-                    <span className="italic text-muted-foreground">
-                      Not summarized yet — click “Step” or “Summarize to #N” on the left.
+              ) : (
+                <div className="space-y-1">
+                  {/* Root node of the tree */}
+                  <div className="flex items-start gap-2 rounded-md border border-border/70 bg-card/70 px-2.5 py-2">
+                    <GitBranchIcon className="mt-0.5 size-4 shrink-0 text-sky-400" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Root Goal
+                      </div>
+                      <div className="text-sm font-semibold text-foreground">
+                        {tree.goal || "(unset goal)"}
+                      </div>
+                    </div>
+                  </div>
+                  {rootNodes.length > 0 ? (
+                    <ul className="ml-2 space-y-0.5 pt-0.5">
+                      {rootNodes.map((node, idx) => (
+                        <SummaryTreeBranch
+                          key={node.id}
+                          node={node}
+                          childrenByParent={childrenByParent}
+                          activeNodeId={tree.activeNodeId}
+                          isLast={idx === rootNodes.length - 1}
+                          onSelectRange={(from, to) => {
+                            setWindowFromPos(from);
+                            setWindowToPos(to);
+                          }}
+                        />
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {/* TAB 2: RUNS & DELTAS (tokens, cost, and what changed per run) */}
+          {rightTab === "runs" ? (
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+              {stepLogs.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border/60 py-12 text-center text-xs text-muted-foreground">
+                  No runs yet. Each time you click <strong>Run</strong>, its delta, token counts,
+                  and estimated cost will be logged here.
+                </div>
+              ) : (
+                <>
+                  {/* Cumulative run totals */}
+                  <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border/70 bg-card/50 px-3 py-2 text-[11px]">
+                    <span>
+                      Runs: <strong className="text-foreground">{stepLogs.length}</strong>
                     </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Tree nodes */}
-              <div>
-                {rootNodes.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-border/60 py-8 text-center text-xs text-muted-foreground">
-                    No tree nodes yet.
+                    <span>
+                      Input:{" "}
+                      <strong className="font-mono text-foreground">
+                        ~{runTotals.totalIn.toLocaleString()} tok
+                      </strong>
+                    </span>
+                    <span>
+                      Output:{" "}
+                      <strong className="font-mono text-foreground">
+                        ~{runTotals.totalOut.toLocaleString()} tok
+                      </strong>
+                    </span>
+                    <span>
+                      Est. Cost:{" "}
+                      <strong className="font-mono text-emerald-400">
+                        {formatUsdCost(runTotals.totalCost)}
+                      </strong>
+                    </span>
+                    <span className="ml-auto font-mono text-muted-foreground">
+                      {(runTotals.totalDurationMs / 1000).toFixed(1)}s total
+                    </span>
                   </div>
-                ) : (
-                  rootNodes.map((node) => (
-                    <SummaryTreeBranch
-                      key={node.id}
-                      node={node}
-                      childrenByParent={childrenByParent}
-                      activeNodeId={tree.activeNodeId}
-                      depth={0}
-                      onSelectRange={(from, to) => {
-                        setWindowFromPos(from);
-                        setWindowToPos(to);
-                      }}
-                    />
-                  ))
-                )}
-              </div>
 
-              {/* Delta history */}
-              {stepLogs.length > 0 ? (
-                <div className="border-t border-border/60 pt-3">
-                  <div className="mb-2 text-xs font-semibold text-muted-foreground">
-                    Delta History ({stepLogs.length} steps)
-                  </div>
+                  {/* Per-run delta cards */}
                   <div className="space-y-2">
-                    {[...stepLogs].reverse().map((log) => (
-                      <details
-                        key={log.step}
-                        className="rounded-lg border border-border/60 bg-card/40 p-2 text-xs"
-                      >
-                        <summary className="flex cursor-pointer items-center gap-2 font-medium">
-                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
-                            Step {log.step}
-                          </span>
-                          <span className="font-mono text-[10px] text-muted-foreground">
-                            #{log.fromIndex}–#{log.toIndex}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate">
-                            {log.error
-                              ? `Parse error: ${log.error}`
-                              : log.delta?.note || `${log.delta?.ops.length ?? 0} ops`}
-                          </span>
-                          <span className="font-mono text-[10px] text-muted-foreground">
-                            {formatCompactTokens(log.prompt.length)}
-                          </span>
-                          <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                            <ClockIcon className="size-3" />
-                            {(log.durationMs / 1000).toFixed(1)}s
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.preventDefault();
-                              setInspectedStepIndex(log.step - 1);
-                              setRightTab("prompts");
-                            }}
-                            className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-sky-400 hover:bg-accent"
-                          >
-                            View prompt
-                          </button>
-                        </summary>
-                        <pre className="mt-2 max-h-56 overflow-auto rounded bg-background/80 p-2 font-mono text-[11px]">
-                          {log.delta ? JSON.stringify(log.delta, null, 2) : log.rawResponse}
-                        </pre>
-                      </details>
-                    ))}
+                    {[...stepLogs].reverse().map((log, reverseIdx) => {
+                      const stepIndex = stepLogs.length - 1 - reverseIdx;
+                      const isLatest = stepIndex === stepLogs.length - 1;
+                      const inTok = log.inputTokens ?? estimateTokensFromChars(log.prompt.length);
+                      const outTok =
+                        log.outputTokens ?? estimateTokensFromChars(log.rawResponse.length);
+                      return (
+                        <div
+                          key={log.step}
+                          className="rounded-lg border border-border/70 bg-card/40 p-2.5"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-semibold">
+                              Run #{log.step}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setWindowFromPos(log.fromIndex);
+                                setWindowToPos(log.toIndex);
+                              }}
+                              title="Load this run's range in the transcript pane"
+                              className="rounded border border-border/60 px-1.5 py-0.5 font-mono text-[10px] text-sky-400 hover:border-sky-500/50"
+                            >
+                              #{log.fromIndex}–#{log.toIndex}
+                            </button>
+                            <span className="text-[10px] text-muted-foreground">
+                              {log.modelLabel}
+                            </span>
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              ~{inTok.toLocaleString()} in / ~{outTok.toLocaleString()} out
+                            </span>
+                            <span className="font-mono text-[10px] text-emerald-400">
+                              {formatUsdCost(log.estimatedCostUsd)}
+                            </span>
+                            <span className="flex items-center gap-0.5 font-mono text-[10px] text-muted-foreground">
+                              <ClockIcon className="size-3" />
+                              {(log.durationMs / 1000).toFixed(1)}s
+                            </span>
+                            <div className="ml-auto flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={isRunning}
+                                title={
+                                  isLatest
+                                    ? `Undo Run #${log.step}, restore the tree before it, remove it from history, and jump the window back to #${log.fromIndex}–#${log.toIndex} so you can re-run it`
+                                    : `Undo Run #${log.step} and all later runs, restoring the tree before Run #${log.step} and jumping back to #${log.fromIndex}–#${log.toIndex}`
+                                }
+                                onClick={() => undoFromStep(stepIndex)}
+                                className="rounded border border-red-500/40 bg-red-500/10 px-1.5 py-0.5 text-[10px] text-red-300 hover:bg-red-500/20 disabled:opacity-40"
+                              >
+                                {isLatest ? "Undo" : "Undo from here"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInspectedStepIndex(stepIndex);
+                                  setRightTab("prompts");
+                                }}
+                                className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-sky-400 hover:bg-accent"
+                              >
+                                View prompt
+                              </button>
+                            </div>
+                          </div>
+
+                          {log.error ? (
+                            <div className="mt-1.5 rounded bg-red-500/10 px-2 py-1 text-[11px] text-red-300">
+                              Parse error: {log.error}
+                            </div>
+                          ) : (
+                            <>
+                              {log.delta?.note ? (
+                                <div className="mt-1.5 text-[11px] font-medium text-foreground/90">
+                                  {log.delta.note}
+                                </div>
+                              ) : null}
+                              {log.delta && log.delta.ops.length > 0 ? (
+                                <ul className="mt-1.5 space-y-1 font-mono text-[11px]">
+                                  {log.delta.ops.map((op, i) => {
+                                    if (op.op === "set_goal") {
+                                      return (
+                                        <li key={i} className="text-purple-300">
+                                          ★ goal: {op.goal}
+                                        </li>
+                                      );
+                                    }
+                                    if (op.op === "add") {
+                                      return (
+                                        <li key={i} className="text-emerald-300">
+                                          + [{op.id}] ({op.status})
+                                          {op.parentId ? ` under ${op.parentId}` : ""}: {op.title}
+                                          {op.summary ? ` — ${op.summary}` : ""}
+                                        </li>
+                                      );
+                                    }
+                                    if (op.op === "update") {
+                                      const fields = [
+                                        op.status ? `status=${op.status}` : "",
+                                        op.title ? `title="${op.title}"` : "",
+                                        op.summary ? `summary="${op.summary}"` : "",
+                                        op.parentId !== undefined ? `parent=${op.parentId}` : "",
+                                      ]
+                                        .filter(Boolean)
+                                        .join(", ");
+                                      return (
+                                        <li key={i} className="text-amber-300">
+                                          ~ [{op.id}] {fields}
+                                        </li>
+                                      );
+                                    }
+                                    if (op.op === "set_active") {
+                                      return (
+                                        <li key={i} className="text-sky-300">
+                                          → active: {op.id ?? "none"}
+                                        </li>
+                                      );
+                                    }
+                                    return (
+                                      <li key={i} className="text-red-300">
+                                        - remove [{op.id}]
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              ) : (
+                                <div className="mt-1 text-[11px] italic text-muted-foreground">
+                                  No tree changes (0 ops)
+                                </div>
+                              )}
+                            </>
+                          )}
+
+                          <details className="mt-2">
+                            <summary className="cursor-pointer text-[10px] text-muted-foreground hover:text-foreground">
+                              Raw delta JSON / response
+                            </summary>
+                            <pre className="mt-1 max-h-56 overflow-auto rounded bg-background/80 p-2 font-mono text-[11px]">
+                              {log.delta ? JSON.stringify(log.delta, null, 2) : log.rawResponse}
+                            </pre>
+                          </details>
+                        </div>
+                      );
+                    })}
                   </div>
-                </div>
-              ) : null}
+                </>
+              )}
             </div>
           ) : null}
 
