@@ -349,20 +349,20 @@ export function SummaryLabPage() {
   useEffect(() => {
     if (!selectedThreadKey && sortedThreads.length > 0) {
       const first = sortedThreads[0]!;
-      setSelectedThreadKey(`${first.environmentId}::${first.threadId}`);
+      setSelectedThreadKey(`${first.environmentId}::${first.id}`);
     }
   }, [selectedThreadKey, sortedThreads]);
 
   const selectedThread = useMemo(
     () =>
-      sortedThreads.find((t) => `${t.environmentId}::${t.threadId}` === selectedThreadKey) ?? null,
+      sortedThreads.find((t) => `${t.environmentId}::${t.id}` === selectedThreadKey) ?? null,
     [sortedThreads, selectedThreadKey],
   );
 
   const selectedRef: ScopedThreadRef | null = useMemo(
     () =>
       selectedThread
-        ? { environmentId: selectedThread.environmentId, threadId: selectedThread.threadId }
+        ? { environmentId: selectedThread.environmentId, threadId: selectedThread.id }
         : null,
     [selectedThread],
   );
@@ -643,7 +643,7 @@ export function SummaryLabPage() {
     const q = threadFilter.trim().toLowerCase();
     if (!q) return sortedThreads.slice(0, 60);
     return sortedThreads
-      .filter((t) => (t.title ?? t.threadId).toLowerCase().includes(q))
+      .filter((t) => (t.title || t.id).toLowerCase().includes(q))
       .slice(0, 60);
   }, [sortedThreads, threadFilter]);
 
@@ -684,8 +684,8 @@ export function SummaryLabPage() {
             className="h-7 max-w-[260px] rounded border border-border/70 bg-background px-2 text-xs outline-none focus:border-sky-500/60"
           >
             {filteredThreads.map((t) => (
-              <option key={`${t.environmentId}::${t.threadId}`} value={`${t.environmentId}::${t.threadId}`}>
-                {t.title || t.threadId}
+              <option key={`${t.environmentId}::${t.id}`} value={`${t.environmentId}::${t.id}`}>
+                {t.title || t.id}
               </option>
             ))}
           </select>
