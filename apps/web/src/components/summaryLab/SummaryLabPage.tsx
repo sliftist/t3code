@@ -538,6 +538,95 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
   );
 });
 
+const CollapsedTurnGroup = memo(function CollapsedTurnGroup({
+  items,
+  labelPrefix,
+  environmentId,
+  summarizedRange,
+  maxItemChars,
+}: {
+  readonly items: ReadonlyArray<FormattedTurnItem>;
+  readonly labelPrefix?: string;
+  readonly environmentId: EnvironmentId | null;
+  readonly summarizedRange: PositionRange | null;
+  readonly maxItemChars: number;
+}) {
+  const [open, setOpen] = useState(false);
+
+  const stats = useMemo(() => {
+    let totalChars = 0;
+    let thinking = 0;
+    let tools = 0;
+    let assistant = 0;
+    let other = 0;
+    for (const item of items) {
+      totalChars += item.body.length;
+      if (item.role === "thinking") thinking += 1;
+      else if (item.role === "tool") tools += 1;
+      else if (item.role === "assistant") assistant += 1;
+      else other += 1;
+    }
+    const breakdown = [
+      assistant > 0 ? `${assistant} assistant` : "",
+      thinking > 0 ? `${thinking} thinking` : "",
+      tools > 0 ? `${tools} tools` : "",
+      other > 0 ? `${other} other` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    return { totalChars, breakdown };
+  }, [items]);
+
+  if (items.length === 0) return null;
+
+  const firstPos = items[0]!.position;
+  const lastPos = items[items.length - 1]!.position;
+
+  return (
+    <div className="ml-5 border-l-2 border-border/70 pl-3">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-2 border border-border/70 bg-muted/30 px-2.5 py-1.5 text-left text-[11px] text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+      >
+        {open ? (
+          <ChevronDownIcon className="size-3.5 shrink-0" />
+        ) : (
+          <ChevronRightIcon className="size-3.5 shrink-0" />
+        )}
+        <span className="font-medium text-foreground">
+          {labelPrefix ? `${labelPrefix}: ` : ""}
+          {items.length} {items.length === 1 ? "entry" : "entries"}
+        </span>
+        <span className="font-mono text-[10px]">
+          #{firstPos}–#{lastPos}
+        </span>
+        {stats.breakdown ? <span className="text-[10px]">({stats.breakdown})</span> : null}
+        <span className="ml-auto border border-border/60 bg-background/60 px-1.5 py-0 font-mono text-[10px] text-foreground">
+          {formatCompactTokens(stats.totalChars)}
+        </span>
+      </button>
+      {open ? (
+        <div className="mt-1.5 space-y-2">
+          {items.map((item) => (
+            <TranscriptItemCard
+              key={`${item.id}-${item.position}`}
+              item={item}
+              environmentId={environmentId}
+              isAlreadySummarized={
+                summarizedRange !== null &&
+                item.position >= summarizedRange.fromPos &&
+                item.position <= summarizedRange.toPos
+              }
+              maxItemChars={maxItemChars}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
 function SummaryTreeBranch({
   node,
   childrenByParent,
@@ -811,6 +900,9 @@ export function SummaryLabPage() {
   const [showToolsInChat, setShowToolsInChat] = useState(() =>
     readBoolParam(initialParams, "showTools", true),
   );
+  const [groupByUser, setGroupByUser] = useState(() =>
+    readBoolParam(initialParams, "groupByUser", false),
+  );
   const [inspectedStepIndex, setInspectedStepIndex] = useState<number | null>(null);
 
   // Critic chat state
@@ -837,6 +929,7 @@ export function SummaryLabPage() {
     if (!includeTools) params.set("tools", "0");
     if (!showThinkingInChat) params.set("showThinking", "0");
     if (!showToolsInChat) params.set("showTools", "0");
+    if (groupByUser) params.set("groupByUser", "1");
     const nextSearch = params.toString();
     const currentSearch = window.location.search.replace(/^\?/, "");
     if (nextSearch !== currentSearch) {
@@ -857,6 +950,7 @@ export function SummaryLabPage() {
     includeTools,
     showThinkingInChat,
     showToolsInChat,
+    groupByUser,
   ]);
 
   // Persist custom prompts
@@ -1048,6 +1142,25 @@ export function SummaryLabPage() {
     () => displayedWindowItems.slice(0, MAX_RENDERED_WINDOW_ITEMS),
     [displayedWindowItems],
   );
+
+  const groupedWindowSections = useMemo(() => {
+    const sections: Array<{
+      readonly userItem: FormattedTurnItem | null;
+      readonly children: FormattedTurnItem[];
+    }> = [];
+    for (const item of renderedWindowItems) {
+      if (item.role === "user") {
+        sections.push({ userItem: item, children: [] });
+      } else {
+        if (sections.length === 0) {
+          sections.push({ userItem: null, children: [item] });
+        } else {
+          sections[sections.length - 1]!.children.push(item);
+        }
+      }
+    }
+    return sections;
+  }, [renderedWindowItems]);
 
   const shiftWindow = (direction: -1 | 1) => {
     if (formattedItems.length === 0) return;
@@ -1479,6 +1592,17 @@ export function SummaryLabPage() {
         <div className="flex items-center gap-3">
           <label
             className="flex cursor-pointer items-center gap-1"
+            title="Show each user message with all subsequent thinking, tools, and replies collapsed underneath it"
+          >
+            <input
+              type="checkbox"
+              checked={groupByUser}
+              onChange={(e) => setGroupByUser(e.target.checked)}
+            />
+            Collapse under user
+          </label>
+          <label
+            className="flex cursor-pointer items-center gap-1"
             title="Show or hide thinking/reasoning blocks in the left transcript pane"
           >
             <input
@@ -1675,6 +1799,35 @@ export function SummaryLabPage() {
               <div className="py-12 text-center text-xs text-muted-foreground">
                 No loaded items in #{effectiveWindow.fromPos}–#{effectiveWindow.toPos}.
               </div>
+            ) : groupByUser ? (
+              groupedWindowSections.map((section, sectionIdx) => (
+                <div
+                  key={section.userItem ? `u-${section.userItem.position}` : `lead-${sectionIdx}`}
+                  className="space-y-1.5"
+                >
+                  {section.userItem ? (
+                    <TranscriptItemCard
+                      item={section.userItem}
+                      environmentId={selectedRef?.environmentId ?? null}
+                      isAlreadySummarized={
+                        summarizedRange !== null &&
+                        section.userItem.position >= summarizedRange.fromPos &&
+                        section.userItem.position <= summarizedRange.toPos
+                      }
+                      maxItemChars={maxItemChars}
+                    />
+                  ) : null}
+                  {section.children.length > 0 ? (
+                    <CollapsedTurnGroup
+                      items={section.children}
+                      {...(section.userItem === null ? { labelPrefix: "Before first user input" } : {})}
+                      environmentId={selectedRef?.environmentId ?? null}
+                      summarizedRange={summarizedRange}
+                      maxItemChars={maxItemChars}
+                    />
+                  ) : null}
+                </div>
+              ))
             ) : (
               renderedWindowItems.map((item) => (
                 <TranscriptItemCard
