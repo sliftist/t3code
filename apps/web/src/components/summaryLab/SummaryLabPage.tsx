@@ -553,31 +553,41 @@ function SummaryTreeBranch({
   const badge = statusBadge(node.status);
   const isActive = node.id === activeNodeId;
 
+  const statusBorderClass =
+    node.status === "done"
+      ? "border-l-emerald-500"
+      : node.status === "in_progress"
+        ? "border-l-sky-400"
+        : node.status === "blocked"
+          ? "border-l-red-500"
+          : "border-l-border";
+
   return (
-    <li className="relative pl-5">
-      {/* Vertical trunk line continuing to next sibling (or stopping at branch elbow for last child) */}
+    <li className="relative pl-7">
+      {/* Vertical tree trunk line */}
       <span
         aria-hidden
         className={cn(
-          "pointer-events-none absolute left-1.5 top-0 w-px bg-border/80",
-          isLast ? "h-3.5" : "bottom-0",
+          "pointer-events-none absolute left-0 top-0 w-0.5 bg-border",
+          isLast ? "h-5" : "bottom-0",
         )}
       />
-      {/* Horizontal elbow connector into this tree node */}
+      {/* Horizontal branch connector into this item */}
       <span
         aria-hidden
-        className="pointer-events-none absolute left-1.5 top-3.5 h-px w-3.5 bg-border/80"
+        className="pointer-events-none absolute left-0 top-5 h-0.5 w-7 bg-border"
       />
 
       <div
         className={cn(
-          "group rounded-md px-2 py-1.5 transition-colors",
+          "border border-l-4 px-3 py-2 transition-colors",
+          statusBorderClass,
           isActive
-            ? "bg-sky-500/12 ring-1 ring-sky-500/50"
-            : "hover:bg-accent/40",
+            ? "border-sky-500/70 bg-sky-500/12"
+            : "border-border/80 bg-card/80 hover:bg-card",
         )}
       >
-        <div className="flex items-start gap-1.5">
+        <div className="flex items-start gap-2">
           {children.length > 0 ? (
             <button
               type="button"
@@ -594,7 +604,7 @@ function SummaryTreeBranch({
           ) : null}
           <span className="mt-0.5 shrink-0">{badge.icon}</span>
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-[10px] text-muted-foreground">{node.id}</span>
               <span
                 className={cn(
@@ -606,20 +616,20 @@ function SummaryTreeBranch({
               </span>
               <span
                 className={cn(
-                  "rounded border px-1 py-0 text-[10px] font-medium leading-tight",
+                  "border px-1.5 py-0 text-[10px] font-medium leading-tight",
                   badge.className,
                 )}
               >
                 {badge.label}
               </span>
               {isActive ? (
-                <span className="rounded bg-sky-500/25 px-1 py-0 text-[10px] font-semibold leading-tight text-sky-200">
+                <span className="bg-sky-500/25 px-1.5 py-0 text-[10px] font-semibold leading-tight text-sky-200">
                   ACTIVE
                 </span>
               ) : null}
               {children.length > 0 && collapsed ? (
                 <span className="font-mono text-[10px] text-muted-foreground">
-                  (+{children.length})
+                  (+{children.length} nested)
                 </span>
               ) : null}
               {node.sourceRange ? (
@@ -628,7 +638,7 @@ function SummaryTreeBranch({
                   onClick={() =>
                     onSelectRange(node.sourceRange!.fromIndex, node.sourceRange!.toIndex)
                   }
-                  className="ml-auto rounded border border-border/60 px-1.5 py-0 font-mono text-[10px] text-muted-foreground hover:border-sky-500/50 hover:text-foreground"
+                  className="ml-auto border border-border/70 px-1.5 py-0 font-mono text-[10px] text-muted-foreground hover:border-sky-500/50 hover:text-foreground"
                   title="Jump transcript window to these source items"
                 >
                   #{node.sourceRange.fromIndex}–#{node.sourceRange.toIndex}
@@ -636,10 +646,10 @@ function SummaryTreeBranch({
               ) : null}
             </div>
             {node.summary ? (
-              <p className="mt-0.5 text-[11px] leading-snug text-foreground/80">{node.summary}</p>
+              <p className="mt-1 text-xs leading-snug text-foreground/85">{node.summary}</p>
             ) : null}
             {node.details ? (
-              <p className="mt-1 rounded bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+              <p className="mt-1.5 border-t border-border/50 pt-1 font-mono text-[11px] text-muted-foreground">
                 {node.details}
               </p>
             ) : null}
@@ -648,7 +658,7 @@ function SummaryTreeBranch({
       </div>
 
       {!collapsed && children.length > 0 ? (
-        <ul className="mt-0.5 space-y-0.5">
+        <ul className="ml-6 mt-2 space-y-2">
           {children.map((child, idx) => (
             <SummaryTreeBranch
               key={child.id}
@@ -1704,14 +1714,14 @@ export function SummaryLabPage() {
           {rightTab === "tree" ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
               {!tree.goal && rootNodes.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border/60 py-12 text-center text-xs text-muted-foreground">
-                  No summary tree yet — click <strong>Run</strong> in the toolbar to summarize the
-                  current transcript window.
+                <div className="border border-dashed border-border/70 py-12 text-center text-xs text-muted-foreground">
+                  No summary tree yet — click <strong>Run</strong> above the transcript to summarize
+                  the selected Start..End range.
                 </div>
               ) : (
-                <div className="space-y-1">
+                <div>
                   {/* Root node of the tree */}
-                  <div className="flex items-start gap-2 rounded-md border border-border/70 bg-card/70 px-2.5 py-2">
+                  <div className="flex items-start gap-2 border border-border bg-card px-3 py-2.5">
                     <GitBranchIcon className="mt-0.5 size-4 shrink-0 text-sky-400" />
                     <div className="min-w-0 flex-1">
                       <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -1723,7 +1733,7 @@ export function SummaryLabPage() {
                     </div>
                   </div>
                   {rootNodes.length > 0 ? (
-                    <ul className="ml-2 space-y-0.5 pt-0.5">
+                    <ul className="ml-5 mt-2 space-y-2">
                       {rootNodes.map((node, idx) => (
                         <SummaryTreeBranch
                           key={node.id}
