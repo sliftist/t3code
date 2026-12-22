@@ -738,7 +738,7 @@ export function SummaryLabPage() {
     return saved?.cursorPos ?? saved?.startPos ?? null;
   });
   const [chunkSize, setChunkSize] = useState<number>(() =>
-    readIntParam(initialParams, "chunk", 5, 1, 100),
+    readIntParam(initialParams, "chunk", 5, 1, 500),
   );
   const [stepLogs, setStepLogs] = useState<ReadonlyArray<StepLogEntry>>(
     () => readThreadSession(selectedThreadKey)?.stepLogs ?? [],
@@ -1264,17 +1264,19 @@ export function SummaryLabPage() {
             title="Number of conversation items sent to the summarizer in each model call"
           >
             Chunk:
-            <select
+            <input
+              type="number"
+              min={1}
+              max={500}
               value={chunkSize}
-              onChange={(e) => setChunkSize(Number(e.target.value))}
-              className="h-7 rounded border border-border/70 bg-background px-1.5 text-xs text-foreground"
-            >
-              {[1, 2, 3, 5, 10, 20, 50].map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
+              onChange={(e) => {
+                const parsed = Number(e.target.value);
+                if (Number.isFinite(parsed) && parsed >= 1) {
+                  setChunkSize(Math.min(500, Math.round(parsed)));
+                }
+              }}
+              className="h-7 w-16 rounded border border-border/70 bg-background px-1.5 font-mono text-xs text-foreground outline-none focus:border-sky-500/60"
+            />
           </label>
 
           {isRunning ? (
