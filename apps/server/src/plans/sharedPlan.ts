@@ -147,6 +147,13 @@ function attach(plan: SharedPlan, thread: SharedPlanThread): void {
 const actingThread = (actor: SharedPlanActor): SharedPlanThread =>
   actor.thread ?? refuse("This action needs a thread.");
 
+/** Progress belongs to steps, so it goes with the last of them. */
+export function dropLooseProgress(plan: SharedPlan): void {
+  const names = new Set(withChildren(plan.steps).map((step) => step.name));
+  for (const bar of plan.progress) bar.steps = bar.steps.filter((name) => names.has(name));
+  plan.progress = plan.progress.filter((bar) => bar.steps.length > 0);
+}
+
 /** Applies one change to `plan` in place, or throws `SharedPlanRefusal` and leaves it unusable. */
 export function applySharedPlanChange(
   plan: SharedPlan,
@@ -189,12 +196,6 @@ export function applySharedPlanChange(
       for (const parent of [plan, ...withChildren(plan.steps)]) {
         parent.steps = parent.steps.filter((step) => step.finished === undefined);
       }
-      const left = new Set(withChildren(plan.steps).map((step) => step.name));
-      plan.progress = plan.progress.filter((bar) => {
-        if (bar.steps.length === 0) return true;
-        bar.steps = bar.steps.filter((name) => left.has(name));
-        return bar.steps.length > 0;
-      });
       return;
     }
     case "add_step": {
@@ -241,10 +242,8 @@ export function applySharedPlanChange(
     case "remove_step": {
       const step = find(plan, change.step);
       assertFree(plan, step, actor);
-      const gone = new Set(withChildren([step]).map((inner) => inner.name));
       const from = siblingsOf(plan, step);
       from.splice(from.indexOf(step), 1);
-      for (const bar of plan.progress) bar.steps = bar.steps.filter((name) => !gone.has(name));
       return;
     }
     case "start_step": {
@@ -289,7 +288,12 @@ export function applySharedPlanChange(
     case "set_progress": {
       const title = change.title?.trim() || refuse("set_progress needs `title`.");
       const existing = plan.progress.find((bar) => bar.title === title);
-      for (const name of [...(existing?.steps ?? []), ...(change.steps ?? [])]) {
+      const steps =
+        change.steps ?? (change.step === undefined ? (existing?.steps ?? []) : [change.step]);
+      if (steps.length === 0) {
+        return refuse("set_progress needs `steps`: progress always belongs to a step.");
+      }
+      for (const name of [...(existing?.steps ?? []), ...steps]) {
         assertHeld(plan, find(plan, name), actor);
       }
       const bar = existing ?? { title, value: 0, steps: [], created: now, updated: now };
@@ -297,7 +301,7 @@ export function applySharedPlanChange(
       if (change.value !== undefined) bar.value = change.value;
       if (change.add !== undefined) bar.value += change.add;
       if (change.max !== undefined) bar.max = change.max;
-      if (change.steps !== undefined) bar.steps = [...change.steps];
+      bar.steps = [...steps];
       bar.updated = now;
       return;
     }
@@ -412,7 +416,6 @@ export function describePlan(plan: SharedPlan, reader: SharedPlanThread | undefi
     "",
     "Steps (only the outermost ones can be claimed):",
     ...(plan.steps.length === 0 ? ["none yet"] : titles(plan.steps, reader, "")),
-    ...plan.progress.map(progressLine),
     ...(shown.length === 0
       ? []
       : ["", held.length > 0 ? "Claimed by you, in full:" : "Next free step, in full:"]),

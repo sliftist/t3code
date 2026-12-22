@@ -102,14 +102,19 @@ describe("shared plans", () => {
   it("cleans up finished steps at every level, with their progress", async () => {
     await changeSharedPlan({ action: "add_step", plan, name: "A2", under: "A" }, user);
     await changeSharedPlan({ action: "set_progress", plan, title: "p", steps: ["A1"] }, user);
-    await changeSharedPlan({ action: "set_progress", plan, title: "all" }, user);
+    await changeSharedPlan({ action: "set_progress", plan, title: "q", step: "A2" }, user);
+    await expect(
+      changeSharedPlan({ action: "set_progress", plan, title: "loose" }, user),
+    ).rejects.toThrow("belongs to a step");
     for (const step of ["A1", "B"]) {
       await changeSharedPlan({ action: "finish_step", plan, step, result: "r" }, user);
     }
     const cleaned = await changeSharedPlan({ action: "remove_finished", plan }, user);
     expect(cleaned?.steps).toMatchObject([{ name: "A", steps: [{ name: "A2" }] }]);
     expect(cleaned?.steps).toHaveLength(1);
-    expect(cleaned?.progress.map((bar) => bar.title)).toEqual(["all"]);
+    expect(cleaned?.progress.map((bar) => bar.title)).toEqual(["q"]);
+    const removed = await changeSharedPlan({ action: "remove_step", plan, step: "A" }, user);
+    expect(removed?.progress).toEqual([]);
   });
 
   it("changes nothing when it refuses, and its revision only with a change", async () => {

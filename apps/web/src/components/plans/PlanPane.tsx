@@ -24,7 +24,6 @@ import {
   countFinished,
   DEFAULT_FOLDS,
   PlanText,
-  ProgressBar,
   StepList,
   TextsForm,
   ThreadChip,
@@ -161,7 +160,6 @@ function PlanView({
   const [deleting, setDeleting] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const finished = countFinished(plan.steps);
-  const loose = plan.progress.filter((bar) => bar.steps.length === 0);
 
   const cleanUp = () => {
     setCleaning(false);
@@ -260,9 +258,6 @@ function PlanView({
           ))}
         </div>
       </div>
-      {loose.map((bar) => (
-        <ProgressBar key={bar.title} bar={bar} />
-      ))}
       <StepList
         plan={plan}
         steps={plan.steps}

@@ -83,7 +83,7 @@ export const SharedPlanChangeFields = {
   max: Schema.optionalKey(Schema.Number),
   steps: Schema.optionalKey(
     Schema.Array(Schema.String).annotate({
-      description: "set_progress: the steps the bar belongs to.",
+      description: "set_progress: required, the steps the bar belongs to.",
     }),
   ),
 };

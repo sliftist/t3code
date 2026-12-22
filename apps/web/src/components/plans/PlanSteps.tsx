@@ -85,7 +85,7 @@ export function PlanText({
   );
 }
 
-export function ProgressBar({ bar }: { readonly bar: SharedPlanProgress }) {
+function ProgressBar({ bar }: { readonly bar: SharedPlanProgress }) {
   const share = bar.max ? Math.min(1, Math.max(0, bar.value / bar.max)) : undefined;
   return (
     <div className="flex flex-col gap-1 text-xs">

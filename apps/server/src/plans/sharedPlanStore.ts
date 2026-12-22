@@ -9,6 +9,7 @@ import type { SharedPlan, SharedPlanChange, SharedPlanThread } from "@t3tools/co
 import {
   applySharedPlanChange,
   attachedPlans,
+  dropLooseProgress,
   type SharedPlanActor,
   SharedPlanRefusal,
 } from "./sharedPlan.ts";
@@ -148,6 +149,7 @@ export function changeSharedPlan(
     }
     const now = new Date().toISOString();
     applySharedPlanChange(plan, change, actor, now);
+    dropLooseProgress(plan);
     plan.modified = now;
     await writeJson(planFile(plan.id), plan);
     return plan;
