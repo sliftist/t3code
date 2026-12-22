@@ -11,8 +11,6 @@ import {
 } from "../../lib/sharedPlansApi";
 import { cn } from "../../lib/utils";
 import { openPlanPane, PLAN_LIST_PANE_ID } from "../../splitPaneStore";
-import { readEnvironment, usePrimaryEnvironment } from "../../state/environments";
-import { useLinkedEnvironments } from "../../state/peerLinks";
 import {
   Menu,
   MenuCheckboxItem,
@@ -40,38 +38,8 @@ export function ThreadPlansMenu({
   const gt = useGT();
   const { plans } = useSharedPlans();
   const attached = plans.filter((plan) => isAttached(plan, environmentId, threadId));
-  // The plans are kept on the machine that serves this page; agents elsewhere reach them by a link.
-  const home = usePrimaryEnvironment();
-  const elsewhere = home !== null && home.environmentId !== environmentId;
-  const links = useLinkedEnvironments(
-    elsewhere ? environmentId : null,
-    elsewhere ? home.environmentId : undefined,
-  );
-
-  /** Why the thread's agent could not use a plan, or null when it can. */
-  const planProblem = (): string | null => {
-    if (!elsewhere) return null;
-    const machine = readEnvironment(environmentId);
-    const label = machine?.label ?? gt`That machine`;
-    if (machine?.serverConfig?.environment.capabilities.sharedPlans !== true) {
-      return gt`${{ machine: label }} runs a T3 Code without shared plans, so its agents cannot see them. Update it first.`;
-    }
-    if (!links.has(home.environmentId)) {
-      return gt`${{ machine: label }} is not linked to ${{ home: home.label }}, where the plans are kept. Link it in Settings → Environments → Linked environments.`;
-    }
-    return null;
-  };
 
   const setAttached = (plan: SharedPlan, attach: boolean) => {
-    const problem = attach ? planProblem() : null;
-    if (problem !== null) {
-      toastManager.add({
-        type: "error",
-        title: gt`This thread cannot use the plan`,
-        description: problem,
-      });
-      return;
-    }
     void changeSharedPlan(
       { action: attach ? "attach" : "detach", plan: plan.id },
       { environmentId, threadId, title },

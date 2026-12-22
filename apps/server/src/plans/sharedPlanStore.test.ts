@@ -6,15 +6,9 @@ import * as NodePath from "node:path";
 import { EnvironmentId, type SharedPlanThread, ThreadId } from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { answerPlanAgent, isSignedPlanThread, planMcpServer } from "./planAgent.ts";
 import { describePlan } from "./sharedPlan.ts";
-import {
-  changeSharedPlan,
-  listSharedPlans,
-  readPlansHome,
-  readSharedPlan,
-  rememberPlansHome,
-  sharedPlansRevision,
-} from "./sharedPlanStore.ts";
+import { changeSharedPlan, readSharedPlan, sharedPlansRevision } from "./sharedPlanStore.ts";
 
 const thread = (environmentId: string, title: string): SharedPlanThread => ({
   environmentId: EnvironmentId.make(environmentId),
@@ -139,12 +133,32 @@ describe("shared plans", () => {
     await expect(readSharedPlan(undefined, second.thread)).rejects.toThrow("Several plans");
   });
 
-  it("uses another machine's plans only while it has none itself", async () => {
-    await rememberPlansHome(EnvironmentId.make("there"));
-    expect(await readPlansHome()).toBeUndefined();
-    await changeSharedPlan({ action: "delete_plan", plan }, user);
-    expect(await listSharedPlans()).toEqual([]);
-    await rememberPlansHome(EnvironmentId.make("there"));
-    expect(await readPlansHome()).toBe("there");
+  it("serves agents on any machine by their signed thread alone", async () => {
+    const file = NodePath.join(folder, ".host");
+    process.env.T3CODE_PLAN_HOST_FILE = file;
+    await NodeFs.writeFile(file, JSON.stringify({ url: "http://10.0.0.1:5733", key: "k" }));
+    const server = await planMcpServer(second.thread);
+    const { headers } = server!.transport as Extract<typeof server, object>["transport"] & {
+      type: "http";
+    };
+    const signature = headers.find((entry) => entry.name === "X-T3-Signature")!.value;
+    expect(await isSignedPlanThread(second.thread, signature)).toBe(true);
+    expect(await isSignedPlanThread(first.thread, signature)).toBe(false);
+    delete process.env.T3CODE_PLAN_HOST_FILE;
+
+    const call = (name: string, args: object) =>
+      answerPlanAgent(
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+        second.thread,
+      );
+    await call("t3_plan_claim", { plan, step: "B" });
+    await call("t3_plan_update", { action: "add_step", name: "B1", under: "B" });
+    expect((await readSharedPlan(plan)).steps[1]).toMatchObject({
+      claim: { environmentId: "there" },
+      steps: [{ name: "B1" }],
+    });
+    expect(await call("t3_plan_claim", { plan, step: "B1" })).toMatchObject({
+      result: { isError: true },
+    });
   });
 });

@@ -4,12 +4,7 @@ import * as NodeFs from "node:fs/promises";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 
-import type {
-  EnvironmentId,
-  SharedPlan,
-  SharedPlanChange,
-  SharedPlanThread,
-} from "@t3tools/contracts";
+import type { SharedPlan, SharedPlanChange, SharedPlanThread } from "@t3tools/contracts";
 
 import {
   applySharedPlanChange,
@@ -21,7 +16,6 @@ import {
 const PLAN_ID = /^[a-z0-9-]{1,80}$/;
 /** The plan list's own pane. */
 const RESERVED_ID = "list";
-const HOME_FILE = ".home.json";
 
 const plansDir = () =>
   process.env.T3CODE_PLANS_DIR?.trim() || NodePath.join(NodeOs.homedir(), ".t3", "plans");
@@ -158,26 +152,4 @@ export function changeSharedPlan(
     await writeJson(planFile(plan.id), plan);
     return plan;
   });
-}
-
-/** The linked environment whose plans this one uses, or undefined when they are kept here. */
-export async function readPlansHome(): Promise<EnvironmentId | undefined> {
-  try {
-    const stored = JSON.parse(
-      await NodeFs.readFile(NodePath.join(plansDir(), HOME_FILE), "utf8"),
-    ) as { environmentId?: EnvironmentId };
-    return stored.environmentId;
-  } catch (error) {
-    if (isMissing(error)) return undefined;
-    throw error;
-  }
-}
-
-/**
- * The first time an agent here uses another environment's plans, they become the ones its tools
- * use from then on, so later calls need no environmentId. Plans kept here stay the default.
- */
-export async function rememberPlansHome(environmentId: EnvironmentId): Promise<void> {
-  if ((await planIds()).length > 0 || (await readPlansHome()) === environmentId) return;
-  await writeJson(NodePath.join(plansDir(), HOME_FILE), { environmentId });
 }

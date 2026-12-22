@@ -3,6 +3,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  type EnvironmentId,
   isOrchestrationV2WorkActive,
   ModelSelection,
   type OrchestrationV2AppThread,
@@ -67,6 +68,7 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import { planMcpServer } from "../plans/planAgent.ts";
 import {
   environmentReferenceNames,
   expandEnvironmentReferences,
@@ -839,6 +841,27 @@ export const layerWithOptions = (
               gatewaySignInRequired: (server: string) =>
                 mcpGateway.value.signInRequired(threadId, server),
             };
+      /** Adds the shared plans, which every agent uses straight on the machine that keeps them. */
+      const withPlanServer = (
+        thread: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+        tools: McpProviderSessionTools,
+      ) =>
+        Effect.tryPromise(() => planMcpServer(thread)).pipe(
+          Effect.map((server) =>
+            server === undefined
+              ? tools
+              : agentTools(
+                  [...tools.servers, server],
+                  tools.disabledSkills,
+                  tools.disabledAgentMcpServers,
+                ),
+          ),
+          Effect.catch((cause) =>
+            Effect.logWarning("The shared plans could not be set up.", { cause }).pipe(
+              Effect.as(tools),
+            ),
+          ),
+        );
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       /** Serialize prepares per thread so concurrent rotations cannot revoke each other's credentials. */
       const prepareMcpSession = (
@@ -915,7 +938,7 @@ export const layerWithOptions = (
                       threadId,
                       providerInstanceId,
                       existing,
-                      tools,
+                      yield* withPlanServer(existing, tools),
                     ),
                   });
                 }).pipe(
@@ -955,7 +978,7 @@ export const layerWithOptions = (
                 threadId,
                 providerInstanceId,
                 credential.config,
-                tools,
+                yield* withPlanServer(credential.config, tools),
               ),
               hasPendingWake: projectionStore
                 .getThreadRecords(threadId, ["runs", "subagents"])

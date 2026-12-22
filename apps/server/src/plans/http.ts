@@ -1,4 +1,9 @@
-import { AuthOrchestrationOperateScope, SharedPlanChangeRequest } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
+  SharedPlanChangeRequest,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -11,6 +16,12 @@ import {
 } from "effect/http";
 
 import { authenticateRawRouteWithScope } from "../http.ts";
+import {
+  answerPlanAgent,
+  isLocalNetworkHost,
+  isSignedPlanThread,
+  PLAN_AGENT_PATH,
+} from "./planAgent.ts";
 import { SharedPlanRefusal } from "./sharedPlan.ts";
 import { changeSharedPlan, listSharedPlans, sharedPlansRevision } from "./sharedPlanStore.ts";
 
@@ -82,4 +93,31 @@ const changeRoute = HttpRouter.add(
   ),
 );
 
-export const layer = Layer.mergeAll(listRoute, changeRoute);
+/** The agents' plan tools. The thread and its signature are all a call needs; see planAgent.ts. */
+const agentRoute = HttpRouter.add(
+  "POST",
+  PLAN_AGENT_PATH,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const { headers } = request;
+    const thread = {
+      environmentId: EnvironmentId.make(headers["x-t3-environment"] ?? ""),
+      threadId: ThreadId.make(headers["x-t3-thread"] ?? ""),
+    };
+    const allowed =
+      isLocalNetworkHost(headers.host ?? "") &&
+      (yield* Effect.promise(() => isSignedPlanThread(thread, headers["x-t3-signature"] ?? "")));
+    if (!allowed) return HttpServerResponse.empty({ status: 403 });
+    const message = yield* request.json.pipe(Effect.orElseSucceed(() => undefined));
+    return yield* Effect.tryPromise(() => answerPlanAgent(message, thread)).pipe(
+      Effect.flatMap((answer) =>
+        answer === undefined
+          ? Effect.succeed(HttpServerResponse.empty({ status: 202 }))
+          : HttpServerResponse.json(answer),
+      ),
+      Effect.catch(() => Effect.succeed(HttpServerResponse.empty({ status: 400 }))),
+    );
+  }),
+);
+
+export const layer = Layer.mergeAll(listRoute, changeRoute, agentRoute);
