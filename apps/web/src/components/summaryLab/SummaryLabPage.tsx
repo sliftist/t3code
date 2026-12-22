@@ -89,6 +89,78 @@ interface CriticMessage {
 
 const STORAGE_SYSTEM_PROMPT = "t3code.summaryLab.systemPrompt.v1";
 const STORAGE_STEP_PROMPT = "t3code.summaryLab.stepPrompt.v1";
+const SESSION_PREFIX = "t3code.summaryLab.session.v1:";
+
+type RightTab = "tree" | "prompts" | "critic";
+
+interface SavedThreadSession {
+  readonly tree: SummaryTreeState;
+  readonly cursorIndex: number;
+  readonly stepLogs: ReadonlyArray<StepLogEntry>;
+  readonly criticMessages: ReadonlyArray<CriticMessage>;
+}
+
+function readUrlParams(): URLSearchParams {
+  if (typeof window === "undefined") return new URLSearchParams();
+  return new URLSearchParams(window.location.search);
+}
+
+function readIntParam(params: URLSearchParams, key: string, fallback: number, min: number, max: number): number {
+  const raw = params.get(key);
+  if (raw === null) return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(parsed)));
+}
+
+function readBoolParam(params: URLSearchParams, key: string, fallback: boolean): boolean {
+  const raw = params.get(key);
+  if (raw === "1" || raw === "true") return true;
+  if (raw === "0" || raw === "false") return false;
+  return fallback;
+}
+
+function readTabParam(params: URLSearchParams): RightTab {
+  const raw = params.get("tab");
+  if (raw === "tree" || raw === "prompts" || raw === "critic") return raw;
+  return "tree";
+}
+
+function readThreadSession(threadKey: string): SavedThreadSession | null {
+  if (!threadKey || typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(`${SESSION_PREFIX}${threadKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedThreadSession>;
+    if (!parsed || typeof parsed !== "object" || !parsed.tree) return null;
+    return {
+      tree: parsed.tree,
+      cursorIndex: typeof parsed.cursorIndex === "number" ? parsed.cursorIndex : 0,
+      stepLogs: Array.isArray(parsed.stepLogs) ? parsed.stepLogs : [],
+      criticMessages: Array.isArray(parsed.criticMessages) ? parsed.criticMessages : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeThreadSession(threadKey: string, session: SavedThreadSession): void {
+  if (!threadKey || typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(`${SESSION_PREFIX}${threadKey}`, JSON.stringify(session));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function clearThreadSession(threadKey: string): void {
+  if (!threadKey || typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(`${SESSION_PREFIX}${threadKey}`);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function readStoredString(key: string, fallback: string): string {
   try {
@@ -343,7 +415,10 @@ export function SummaryLabPage() {
     [threadShells],
   );
 
-  const [selectedThreadKey, setSelectedThreadKey] = useState<string>("");
+  const [initialParams] = useState(() => readUrlParams());
+  const [selectedThreadKey, setSelectedThreadKey] = useState<string>(
+    () => initialParams.get("thread") ?? "",
+  );
   const [threadFilter, setThreadFilter] = useState("");
 
   useEffect(() => {
@@ -377,8 +452,12 @@ export function SummaryLabPage() {
   );
 
   const modelOptions = useMemo(() => collectModelOptions(providers), [providers]);
-  const [summarizerModelKey, setSummarizerModelKey] = useState("");
-  const [criticModelKey, setCriticModelKey] = useState("");
+  const [summarizerModelKey, setSummarizerModelKey] = useState(
+    () => initialParams.get("model") ?? "",
+  );
+  const [criticModelKey, setCriticModelKey] = useState(
+    () => initialParams.get("critic") ?? "",
+  );
 
   useEffect(() => {
     if (modelOptions.length === 0) return;
@@ -393,11 +472,19 @@ export function SummaryLabPage() {
   const summarizerModel = modelOptions.find((o) => o.key === summarizerModelKey) ?? null;
   const criticModel = modelOptions.find((o) => o.key === criticModelKey) ?? null;
 
-  // Summarizer state
-  const [tree, setTree] = useState<SummaryTreeState>(EMPTY_SUMMARY_TREE);
-  const [cursorIndex, setCursorIndex] = useState<number>(0); // next unsummarized item index
-  const [chunkSize, setChunkSize] = useState<number>(5);
-  const [stepLogs, setStepLogs] = useState<ReadonlyArray<StepLogEntry>>([]);
+  // Summarizer state (restored from sessionStorage per thread)
+  const [tree, setTree] = useState<SummaryTreeState>(
+    () => readThreadSession(selectedThreadKey)?.tree ?? EMPTY_SUMMARY_TREE,
+  );
+  const [cursorIndex, setCursorIndex] = useState<number>(
+    () => readThreadSession(selectedThreadKey)?.cursorIndex ?? 0,
+  ); // next unsummarized item index
+  const [chunkSize, setChunkSize] = useState<number>(() =>
+    readIntParam(initialParams, "chunk", 5, 1, 100),
+  );
+  const [stepLogs, setStepLogs] = useState<ReadonlyArray<StepLogEntry>>(
+    () => readThreadSession(selectedThreadKey)?.stepLogs ?? [],
+  );
   const [isRunning, setIsRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -409,16 +496,30 @@ export function SummaryLabPage() {
   const [stepPromptTemplate, setStepPromptTemplate] = useState(() =>
     readStoredString(STORAGE_STEP_PROMPT, DEFAULT_STEP_PROMPT_TEMPLATE),
   );
-  const [recentContextCount, setRecentContextCount] = useState(4);
-  const [pruneDoneAfterSteps, setPruneDoneAfterSteps] = useState(3);
-  const [maxItemChars, setMaxItemChars] = useState(1500);
-  const [includeThinking, setIncludeThinking] = useState(true);
-  const [includeTools, setIncludeTools] = useState(true);
+  const [recentContextCount, setRecentContextCount] = useState(() =>
+    readIntParam(initialParams, "recent", 4, 0, 30),
+  );
+  const [pruneDoneAfterSteps, setPruneDoneAfterSteps] = useState(() =>
+    readIntParam(initialParams, "prune", 3, 0, 50),
+  );
+  const [maxItemChars, setMaxItemChars] = useState(() =>
+    readIntParam(initialParams, "maxChars", 1500, 200, 20000),
+  );
+  const [includeThinking, setIncludeThinking] = useState(() =>
+    readBoolParam(initialParams, "thinking", true),
+  );
+  const [includeTools, setIncludeTools] = useState(() =>
+    readBoolParam(initialParams, "tools", true),
+  );
 
   // UI view controls
-  const [rightTab, setRightTab] = useState<"tree" | "prompts" | "critic">("tree");
-  const [showThinkingInChat, setShowThinkingInChat] = useState(true);
-  const [showToolsInChat, setShowToolsInChat] = useState(true);
+  const [rightTab, setRightTab] = useState<RightTab>(() => readTabParam(initialParams));
+  const [showThinkingInChat, setShowThinkingInChat] = useState(() =>
+    readBoolParam(initialParams, "showThinking", true),
+  );
+  const [showToolsInChat, setShowToolsInChat] = useState(() =>
+    readBoolParam(initialParams, "showTools", true),
+  );
   const [highlightedRange, setHighlightedRange] = useState<{
     from: number;
     to: number;
@@ -426,9 +527,48 @@ export function SummaryLabPage() {
   const [inspectedStepIndex, setInspectedStepIndex] = useState<number | null>(null);
 
   // Critic chat state
-  const [criticMessages, setCriticMessages] = useState<ReadonlyArray<CriticMessage>>([]);
+  const [criticMessages, setCriticMessages] = useState<ReadonlyArray<CriticMessage>>(
+    () => readThreadSession(selectedThreadKey)?.criticMessages ?? [],
+  );
   const [criticInput, setCriticInput] = useState("");
   const [criticBusy, setCriticBusy] = useState(false);
+
+  // Sync debug state to URL search params so refresh restores the exact view
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams();
+    if (selectedThreadKey) params.set("thread", selectedThreadKey);
+    if (summarizerModelKey) params.set("model", summarizerModelKey);
+    if (criticModelKey) params.set("critic", criticModelKey);
+    if (chunkSize !== 5) params.set("chunk", String(chunkSize));
+    if (rightTab !== "tree") params.set("tab", rightTab);
+    if (recentContextCount !== 4) params.set("recent", String(recentContextCount));
+    if (pruneDoneAfterSteps !== 3) params.set("prune", String(pruneDoneAfterSteps));
+    if (maxItemChars !== 1500) params.set("maxChars", String(maxItemChars));
+    if (!includeThinking) params.set("thinking", "0");
+    if (!includeTools) params.set("tools", "0");
+    if (!showThinkingInChat) params.set("showThinking", "0");
+    if (!showToolsInChat) params.set("showTools", "0");
+    const nextSearch = params.toString();
+    const currentSearch = window.location.search.replace(/^\?/, "");
+    if (nextSearch !== currentSearch) {
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+      window.history.replaceState(window.history.state, "", nextUrl);
+    }
+  }, [
+    selectedThreadKey,
+    summarizerModelKey,
+    criticModelKey,
+    chunkSize,
+    rightTab,
+    recentContextCount,
+    pruneDoneAfterSteps,
+    maxItemChars,
+    includeThinking,
+    includeTools,
+    showThinkingInChat,
+    showToolsInChat,
+  ]);
 
   // Persist custom prompts
   useEffect(() => {
@@ -439,6 +579,17 @@ export function SummaryLabPage() {
       // ignore storage errors
     }
   }, [systemPrompt, stepPromptTemplate]);
+
+  // Persist per-thread tree/cursor/logs/critic state in sessionStorage so refresh keeps progress
+  useEffect(() => {
+    if (!selectedThreadKey) return;
+    writeThreadSession(selectedThreadKey, {
+      tree,
+      cursorIndex,
+      stepLogs,
+      criticMessages,
+    });
+  }, [selectedThreadKey, tree, cursorIndex, stepLogs, criticMessages]);
 
   const resetSummarizer = () => {
     abortRef.current?.abort();
@@ -451,12 +602,32 @@ export function SummaryLabPage() {
     setHighlightedRange(null);
     setInspectedStepIndex(null);
     setCriticMessages([]);
+    clearThreadSession(selectedThreadKey);
   };
 
-  // Reset when thread changes
+  // Restore saved session (or start fresh) when switching threads
+  const prevThreadKeyRef = useRef<string>(selectedThreadKey);
   useEffect(() => {
-    resetSummarizer();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (prevThreadKeyRef.current === selectedThreadKey) return;
+    prevThreadKeyRef.current = selectedThreadKey;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsRunning(false);
+    setRunError(null);
+    setHighlightedRange(null);
+    setInspectedStepIndex(null);
+    const saved = readThreadSession(selectedThreadKey);
+    if (saved) {
+      setTree(saved.tree);
+      setCursorIndex(saved.cursorIndex);
+      setStepLogs(saved.stepLogs);
+      setCriticMessages(saved.criticMessages);
+    } else {
+      setTree(EMPTY_SUMMARY_TREE);
+      setCursorIndex(0);
+      setStepLogs([]);
+      setCriticMessages([]);
+    }
   }, [selectedThreadKey]);
 
   const nextChunkEnd = Math.min(formattedItems.length - 1, cursorIndex + chunkSize - 1);
