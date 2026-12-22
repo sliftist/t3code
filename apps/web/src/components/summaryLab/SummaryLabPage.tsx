@@ -10,12 +10,9 @@ import type { ScopedThreadRef } from "@t3tools/client-runtime/state/models";
 import {
   BotIcon,
   BrainIcon,
-  CheckCircle2Icon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  CircleDashedIcon,
-  CircleDotIcon,
   ClockIcon,
   Code2Icon,
   GitBranchIcon,
@@ -32,7 +29,6 @@ import {
   SquareIcon,
   UserIcon,
   WrenchIcon,
-  XCircleIcon,
 } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
@@ -55,6 +51,7 @@ import {
   applySummaryDelta,
   buildCriticPrompt,
   buildSummarizerPrompt,
+  countWords,
   DEFAULT_STEP_PROMPT_TEMPLATE,
   DEFAULT_SYSTEM_PROMPT,
   EMPTY_SUMMARY_TREE,
@@ -62,7 +59,6 @@ import {
   formatTurnItemBody,
   parseSummaryDelta,
   type FormattedTurnItem,
-  type SummaryNodeStatus,
   type SummaryTreeDelta,
   type SummaryTreeNode,
   type SummaryTreeState,
@@ -104,9 +100,9 @@ interface CriticMessage {
   readonly durationMs?: number;
 }
 
-const STORAGE_SYSTEM_PROMPT = "t3code.summaryLab.systemPrompt.v1";
-const STORAGE_STEP_PROMPT = "t3code.summaryLab.stepPrompt.v1";
-const SESSION_PREFIX = "t3code.summaryLab.session.v1:";
+const STORAGE_SYSTEM_PROMPT = "t3code.summaryLab.systemPrompt.v2";
+const STORAGE_STEP_PROMPT = "t3code.summaryLab.stepPrompt.v2";
+const SESSION_PREFIX = "t3code.summaryLab.session.v2:";
 
 type RightTab = "tree" | "runs" | "prompts" | "critic";
 
@@ -318,41 +314,6 @@ function pickDefaultSmartModel(options: ReadonlyArray<ModelOption>): string {
     if (found) return found.key;
   }
   return options[0]?.key ?? "";
-}
-
-function statusBadge(status: SummaryNodeStatus) {
-  switch (status) {
-    case "done":
-      return {
-        icon: <CheckCircle2Icon className="size-3.5 text-emerald-400" />,
-        className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-        label: "done",
-      };
-    case "in_progress":
-      return {
-        icon: <CircleDotIcon className="size-3.5 text-sky-400" />,
-        className: "border-sky-500/40 bg-sky-500/15 text-sky-300",
-        label: "in progress",
-      };
-    case "blocked":
-      return {
-        icon: <XCircleIcon className="size-3.5 text-red-400" />,
-        className: "border-red-500/40 bg-red-500/15 text-red-300",
-        label: "blocked",
-      };
-    case "dropped":
-      return {
-        icon: <XCircleIcon className="size-3.5 text-muted-foreground" />,
-        className: "border-border bg-muted/40 text-muted-foreground line-through",
-        label: "dropped",
-      };
-    default:
-      return {
-        icon: <CircleDashedIcon className="size-3.5 text-muted-foreground" />,
-        className: "border-border bg-muted/40 text-muted-foreground",
-        label: "pending",
-      };
-  }
 }
 
 function roleStyle(role: FormattedTurnItem["role"]) {
@@ -630,62 +591,49 @@ const CollapsedTurnGroup = memo(function CollapsedTurnGroup({
 function SummaryTreeBranch({
   node,
   childrenByParent,
-  activeNodeId,
+  depth,
   isLast,
   onSelectRange,
 }: {
   readonly node: SummaryTreeNode;
   readonly childrenByParent: ReadonlyMap<string | null, ReadonlyArray<SummaryTreeNode>>;
-  readonly activeNodeId: string | null;
+  readonly depth: number;
   readonly isLast: boolean;
   readonly onSelectRange: (fromIndex: number, toIndex: number) => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const children = childrenByParent.get(node.id) ?? [];
-  const badge = statusBadge(node.status);
-  const isActive = node.id === activeNodeId;
-
-  const statusBorderClass =
-    node.status === "done"
-      ? "border-l-emerald-500"
-      : node.status === "in_progress"
-        ? "border-l-sky-400"
-        : node.status === "blocked"
-          ? "border-l-red-500"
-          : "border-l-border";
+  const words = countWords(node.text);
+  const isOverWordLimit = words > 20;
 
   return (
-    <li className="relative pl-7">
-      {/* Vertical tree trunk line */}
-      <span
-        aria-hidden
-        className={cn(
-          "pointer-events-none absolute left-0 top-0 w-0.5 bg-border",
-          isLast ? "h-5" : "bottom-0",
-        )}
-      />
-      {/* Horizontal branch connector into this item */}
-      <span
-        aria-hidden
-        className="pointer-events-none absolute left-0 top-5 h-0.5 w-7 bg-border"
-      />
+    <li className={cn("relative", depth > 0 && "pl-7")}>
+      {depth > 0 ? (
+        <>
+          {/* Vertical tree trunk line from parent */}
+          <span
+            aria-hidden
+            className={cn(
+              "pointer-events-none absolute left-0 top-0 w-0.5 bg-border",
+              isLast ? "h-4" : "bottom-0",
+            )}
+          />
+          {/* Horizontal branch connector into this substep */}
+          <span
+            aria-hidden
+            className="pointer-events-none absolute left-0 top-4 h-0.5 w-7 bg-border"
+          />
+        </>
+      ) : null}
 
-      <div
-        className={cn(
-          "border border-l-4 px-3 py-2 transition-colors",
-          statusBorderClass,
-          isActive
-            ? "border-sky-500/70 bg-sky-500/12"
-            : "border-border/80 bg-card/80 hover:bg-card",
-        )}
-      >
+      <div className="border border-border/80 bg-card/80 px-3 py-1.5 transition-colors hover:bg-card">
         <div className="flex items-start gap-2">
           {children.length > 0 ? (
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
               className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
-              title={collapsed ? "Expand subtree" : "Collapse subtree"}
+              title={collapsed ? "Expand substeps" : "Collapse substeps"}
             >
               {collapsed ? (
                 <ChevronRightIcon className="size-3.5" />
@@ -694,69 +642,48 @@ function SummaryTreeBranch({
               )}
             </button>
           ) : null}
-          <span className="mt-0.5 shrink-0">{badge.icon}</span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[10px] text-muted-foreground">{node.id}</span>
-              <span
-                className={cn(
-                  "text-xs font-semibold text-foreground",
-                  node.status === "dropped" && "line-through opacity-60",
-                )}
-              >
-                {node.title}
-              </span>
-              <span
-                className={cn(
-                  "border px-1.5 py-0 text-[10px] font-medium leading-tight",
-                  badge.className,
-                )}
-              >
-                {badge.label}
-              </span>
-              {isActive ? (
-                <span className="bg-sky-500/25 px-1.5 py-0 text-[10px] font-semibold leading-tight text-sky-200">
-                  ACTIVE
-                </span>
-              ) : null}
-              {children.length > 0 && collapsed ? (
-                <span className="font-mono text-[10px] text-muted-foreground">
-                  (+{children.length} nested)
-                </span>
-              ) : null}
-              {node.sourceRange ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onSelectRange(node.sourceRange!.fromIndex, node.sourceRange!.toIndex)
-                  }
-                  className="ml-auto border border-border/70 px-1.5 py-0 font-mono text-[10px] text-muted-foreground hover:border-sky-500/50 hover:text-foreground"
-                  title="Jump transcript window to these source items"
-                >
-                  #{node.sourceRange.fromIndex}–#{node.sourceRange.toIndex}
-                </button>
-              ) : null}
-            </div>
-            {node.summary ? (
-              <p className="mt-1 text-xs leading-snug text-foreground/85">{node.summary}</p>
-            ) : null}
-            {node.details ? (
-              <p className="mt-1.5 border-t border-border/50 pt-1 font-mono text-[11px] text-muted-foreground">
-                {node.details}
-              </p>
-            ) : null}
-          </div>
+          <span className="mt-0.5 shrink-0 font-mono text-[10px] text-muted-foreground">
+            {node.id}
+          </span>
+          <span className="min-w-0 flex-1 text-xs leading-snug text-foreground">
+            {node.text}
+          </span>
+          {isOverWordLimit ? (
+            <span
+              className="shrink-0 border border-amber-500/40 bg-amber-500/10 px-1 py-0 font-mono text-[10px] text-amber-300"
+              title="Exceeds the 20-word target per step"
+            >
+              {words}w
+            </span>
+          ) : null}
+          {children.length > 0 && collapsed ? (
+            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+              (+{children.length} nested)
+            </span>
+          ) : null}
+          {node.sourceRange ? (
+            <button
+              type="button"
+              onClick={() =>
+                onSelectRange(node.sourceRange!.fromIndex, node.sourceRange!.toIndex)
+              }
+              className="shrink-0 border border-border/70 px-1.5 py-0 font-mono text-[10px] text-muted-foreground hover:border-sky-500/50 hover:text-foreground"
+              title="Jump transcript window to these source items"
+            >
+              #{node.sourceRange.fromIndex}–#{node.sourceRange.toIndex}
+            </button>
+          ) : null}
         </div>
       </div>
 
       {!collapsed && children.length > 0 ? (
-        <ul className="ml-6 mt-2 space-y-2">
+        <ul className="ml-6 mt-1.5 space-y-1.5">
           {children.map((child, idx) => (
             <SummaryTreeBranch
               key={child.id}
               node={child}
               childrenByParent={childrenByParent}
-              activeNodeId={activeNodeId}
+              depth={depth + 1}
               isLast={idx === children.length - 1}
               onSelectRange={onSelectRange}
             />
@@ -1954,43 +1881,27 @@ export function SummaryLabPage() {
                   </span>
                 </div>
               ) : null}
-              {!tree.goal && rootNodes.length === 0 ? (
+              {rootNodes.length === 0 ? (
                 <div className="border border-dashed border-border/70 py-12 text-center text-xs text-muted-foreground">
-                  No summary tree yet — click <strong>Run</strong> above the transcript to summarize
+                  No summary steps yet — click <strong>Run</strong> above the transcript to summarize
                   the selected Start..End range.
                 </div>
               ) : (
-                <div>
-                  {/* Root node of the tree */}
-                  <div className="flex items-start gap-2 border border-border bg-card px-3 py-2.5">
-                    <GitBranchIcon className="mt-0.5 size-4 shrink-0 text-sky-400" />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        Root Goal
-                      </div>
-                      <div className="text-sm font-semibold text-foreground">
-                        {tree.goal || "(unset goal)"}
-                      </div>
-                    </div>
-                  </div>
-                  {rootNodes.length > 0 ? (
-                    <ul className="ml-5 mt-2 space-y-2">
-                      {rootNodes.map((node, idx) => (
-                        <SummaryTreeBranch
-                          key={node.id}
-                          node={node}
-                          childrenByParent={childrenByParent}
-                          activeNodeId={tree.activeNodeId}
-                          isLast={idx === rootNodes.length - 1}
-                          onSelectRange={(from, to) => {
-                            setWindowFromPos(from);
-                            setWindowToPos(to);
-                          }}
-                        />
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
+                <ul className="space-y-1.5">
+                  {rootNodes.map((node, idx) => (
+                    <SummaryTreeBranch
+                      key={node.id}
+                      node={node}
+                      childrenByParent={childrenByParent}
+                      depth={0}
+                      isLast={idx === rootNodes.length - 1}
+                      onSelectRange={(from, to) => {
+                        setWindowFromPos(from);
+                        setWindowToPos(to);
+                      }}
+                    />
+                  ))}
+                </ul>
               )}
             </div>
           ) : null}
@@ -2138,41 +2049,26 @@ export function SummaryLabPage() {
                               {log.delta && log.delta.ops.length > 0 ? (
                                 <ul className="mt-1.5 space-y-1 font-mono text-[11px]">
                                   {log.delta.ops.map((op, i) => {
-                                    if (op.op === "set_goal") {
-                                      return (
-                                        <li key={i} className="text-purple-300">
-                                          ★ goal: {op.goal}
-                                        </li>
-                                      );
-                                    }
                                     if (op.op === "add") {
                                       return (
                                         <li key={i} className="text-emerald-300">
-                                          + [{op.id}] ({op.status})
-                                          {op.parentId ? ` under ${op.parentId}` : ""}: {op.title}
-                                          {op.summary ? ` — ${op.summary}` : ""}
+                                          + [{op.id}]
+                                          {op.parentId ? ` (under ${op.parentId})` : ""}: {op.text}
                                         </li>
                                       );
                                     }
                                     if (op.op === "update") {
                                       const fields = [
-                                        op.status ? `status=${op.status}` : "",
-                                        op.title ? `title="${op.title}"` : "",
-                                        op.summary ? `summary="${op.summary}"` : "",
-                                        op.parentId !== undefined ? `parent=${op.parentId}` : "",
+                                        op.text ? `"${op.text}"` : "",
+                                        op.parentId !== undefined
+                                          ? `parent=${op.parentId ?? "root"}`
+                                          : "",
                                       ]
                                         .filter(Boolean)
                                         .join(", ");
                                       return (
                                         <li key={i} className="text-amber-300">
                                           ~ [{op.id}] {fields}
-                                        </li>
-                                      );
-                                    }
-                                    if (op.op === "set_active") {
-                                      return (
-                                        <li key={i} className="text-sky-300">
-                                          → active: {op.id ?? "none"}
                                         </li>
                                       );
                                     }
@@ -2224,7 +2120,7 @@ export function SummaryLabPage() {
                   />
                 </label>
                 <label className="flex items-center gap-1.5">
-                  <span className="text-muted-foreground">Prune done after steps:</span>
+                  <span className="text-muted-foreground">Collapse old subtrees after runs:</span>
                   <input
                     type="number"
                     min={0}

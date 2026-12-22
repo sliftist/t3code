@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applySummaryDelta,
   buildSummarizerPrompt,
+  countWords,
   DEFAULT_STEP_PROMPT_TEMPLATE,
   DEFAULT_SYSTEM_PROMPT,
   EMPTY_SUMMARY_TREE,
@@ -11,30 +12,24 @@ import {
 } from "./summaryTree";
 
 describe("summaryTree delta engine", () => {
-  it("parses fenced JSON deltas and applies add/update/set_active/remove", () => {
+  it("parses fenced JSON deltas with single-text steps and applies add/update/remove", () => {
     const raw = [
       "```json",
       JSON.stringify({
         note: "Started login fix",
         ops: [
-          { op: "set_goal", goal: "Fix OAuth login loop" },
           {
             op: "add",
-            id: "t1",
+            id: "s1",
             parentId: null,
-            title: "Investigate redirect",
-            status: "in_progress",
-            summary: "Checking callback URL mismatch.",
+            text: "Investigate OAuth callback redirect loop on staging",
           },
           {
             op: "add",
-            id: "t1.1",
-            parentId: "t1",
-            title: "Read auth route",
-            status: "done",
-            summary: "Found trailing slash bug.",
+            id: "s1.1",
+            parentId: "s1",
+            text: "Find trailing-slash mismatch on redirect_uri in auth/callback.ts",
           },
-          { op: "set_active", id: "t1" },
         ],
       }),
       "```",
@@ -42,71 +37,62 @@ describe("summaryTree delta engine", () => {
 
     const parsed = parseSummaryDelta(raw);
     expect(parsed.error).toBeNull();
-    expect(parsed.delta?.ops).toHaveLength(4);
+    expect(parsed.delta?.ops).toHaveLength(2);
 
-    const s1 = applySummaryDelta(EMPTY_SUMMARY_TREE, parsed.delta!, { fromIndex: 0, toIndex: 3 });
-    expect(s1.goal).toBe("Fix OAuth login loop");
-    expect(s1.activeNodeId).toBe("t1");
+    const s1 = applySummaryDelta(EMPTY_SUMMARY_TREE, parsed.delta!, { fromIndex: 10, toIndex: 13 });
     expect(s1.nodes).toHaveLength(2);
+    expect(s1.nodes[0]?.text).toBe("Investigate OAuth callback redirect loop on staging");
+    expect(countWords(s1.nodes[0]!.text)).toBeLessThanOrEqual(20);
     expect(s1.stepCount).toBe(1);
 
     const s2 = applySummaryDelta(s1, {
       ops: [
-        { op: "update", id: "t1", status: "done", summary: "Fixed redirect." },
-        { op: "remove", id: "t1.1" },
-        { op: "set_active", id: null },
+        { op: "update", id: "s1", text: "Fix OAuth callback trailing-slash mismatch in auth/callback.ts" },
+        { op: "remove", id: "s1.1" },
       ],
     });
     expect(s2.nodes).toHaveLength(1);
-    expect(s2.nodes[0]?.status).toBe("done");
-    expect(s2.activeNodeId).toBeNull();
+    expect(s2.nodes[0]?.text).toBe(
+      "Fix OAuth callback trailing-slash mismatch in auth/callback.ts",
+    );
   });
 
-  it("prunes older done nodes to collapsed lines in prompt rendering", () => {
+  it("collapses older untouched subtrees in prompt rendering while keeping top-level steps", () => {
     let tree = applySummaryDelta(EMPTY_SUMMARY_TREE, {
       ops: [
-        { op: "set_goal", goal: "Ship feature" },
-        {
-          op: "add",
-          id: "t1",
-          parentId: null,
-          title: "Old finished step",
-          status: "done",
-          summary: "Detailed summary that should fall out later.",
-          details: "fileA.ts, fileB.ts",
-        },
+        { op: "add", id: "s1", parentId: null, text: "Fix OAuth redirect loop" },
+        { op: "add", id: "s1.1", parentId: "s1", text: "Inspect auth/callback.ts" },
       ],
     });
-    // Advance 4 steps so t1 ages out
     for (let i = 0; i < 4; i++) {
       tree = applySummaryDelta(tree, { ops: [] });
     }
     const rendered = renderTreeForPrompt(tree, { pruneDoneAfterSteps: 2 });
-    expect(rendered).toContain("[t1] (done) Old finished step [collapsed]");
-    expect(rendered).not.toContain("fileA.ts");
+    expect(rendered).toContain("- [s1] Fix OAuth redirect loop (+1 older substeps collapsed)");
+    expect(rendered).not.toContain("Inspect auth/callback.ts");
   });
 
-  it("builds a prompt with sliding recent context and new items", () => {
+  it("builds a prompt with sliding recent context and new items by absolute position", () => {
     const items: FormattedTurnItem[] = [
-      { index: 0, position: 0, id: "i0", rawItemId: "i0" as never, sourceThreadId: "t0" as never, type: "user_message", role: "user", label: "User", body: "Build tree", timestampMs: null, durationMs: null, hasOmittedBody: false },
-      { index: 1, position: 1, id: "i1", rawItemId: "i1" as never, sourceThreadId: "t0" as never, type: "reasoning", role: "thinking", label: "Thinking", body: "Plan it", timestampMs: null, durationMs: null, hasOmittedBody: false },
-      { index: 2, position: 2, id: "i2", rawItemId: "i2" as never, sourceThreadId: "t0" as never, type: "assistant_message", role: "assistant", label: "Assistant", body: "Done", timestampMs: null, durationMs: null, hasOmittedBody: false },
+      { index: 0, position: 100, id: "i0", rawItemId: "i0" as never, sourceThreadId: "t0" as never, type: "user_message", role: "user", label: "User", body: "Build tree", timestampMs: null, durationMs: null, hasOmittedBody: false },
+      { index: 1, position: 101, id: "i1", rawItemId: "i1" as never, sourceThreadId: "t0" as never, type: "reasoning", role: "thinking", label: "Thinking", body: "Plan it", timestampMs: null, durationMs: null, hasOmittedBody: false },
+      { index: 2, position: 102, id: "i2", rawItemId: "i2" as never, sourceThreadId: "t0" as never, type: "assistant_message", role: "assistant", label: "Assistant", body: "Done", timestampMs: null, durationMs: null, hasOmittedBody: false },
     ];
     const prompt = buildSummarizerPrompt({
       systemPrompt: DEFAULT_SYSTEM_PROMPT,
       stepPromptTemplate: DEFAULT_STEP_PROMPT_TEMPLATE,
       tree: EMPTY_SUMMARY_TREE,
       allItems: items,
-      fromIndex: 1,
-      toIndex: 2,
+      fromIndex: 101,
+      toIndex: 102,
       recentContextCount: 1,
       pruneDoneAfterSteps: 3,
       maxItemChars: 1000,
       includeThinking: true,
       includeTools: true,
     });
-    expect(prompt).toContain("[#0 User]\nBuild tree");
-    expect(prompt).toContain("[#1 Thinking]\nPlan it");
-    expect(prompt).toContain("[#2 Assistant]\nDone");
+    expect(prompt).toContain("[#100 User]\nBuild tree");
+    expect(prompt).toContain("[#101 Thinking]\nPlan it");
+    expect(prompt).toContain("[#102 Assistant]\nDone");
   });
 });

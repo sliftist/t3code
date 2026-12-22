@@ -6,15 +6,10 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-export type SummaryNodeStatus = "pending" | "in_progress" | "done" | "blocked" | "dropped";
-
 export interface SummaryTreeNode {
   readonly id: string;
   readonly parentId: string | null;
-  readonly title: string;
-  readonly status: SummaryNodeStatus;
-  readonly summary: string;
-  readonly details?: string;
+  readonly text: string;
   readonly sourceRange?: {
     readonly fromIndex: number;
     readonly toIndex: number;
@@ -23,33 +18,23 @@ export interface SummaryTreeNode {
 }
 
 export interface SummaryTreeState {
-  readonly goal: string;
-  readonly activeNodeId: string | null;
   readonly nodes: ReadonlyArray<SummaryTreeNode>;
   readonly stepCount: number;
 }
 
 export type SummaryTreeOp =
-  | { readonly op: "set_goal"; readonly goal: string }
   | {
       readonly op: "add";
       readonly id: string;
       readonly parentId: string | null;
-      readonly title: string;
-      readonly status: SummaryNodeStatus;
-      readonly summary: string;
-      readonly details?: string;
+      readonly text: string;
     }
   | {
       readonly op: "update";
       readonly id: string;
-      readonly title?: string;
-      readonly status?: SummaryNodeStatus;
-      readonly summary?: string;
-      readonly details?: string;
+      readonly text?: string;
       readonly parentId?: string | null;
     }
-  | { readonly op: "set_active"; readonly id: string | null }
   | { readonly op: "remove"; readonly id: string };
 
 export interface SummaryTreeDelta {
@@ -74,34 +59,36 @@ export interface FormattedTurnItem {
 }
 
 export const EMPTY_SUMMARY_TREE: SummaryTreeState = {
-  goal: "",
-  activeNodeId: null,
   nodes: [],
   stepCount: 0,
 };
 
-export const DEFAULT_SYSTEM_PROMPT = `You maintain an incremental hierarchical task-tree summary of a software engineering conversation.
+export const DEFAULT_SYSTEM_PROMPT = `You maintain an incremental chronological task-tree summary of a software engineering conversation.
 
-Your job:
-- Track the overarching goal, major tasks, subtasks, and discoveries as a clean tree.
-- Output ONLY a JSON delta object describing changes to apply to the current tree — never restate unchanged nodes.
-- Keep node titles short (3-8 words) and summaries crisp (1-2 sentences capturing decisions, findings, or outcomes).
-- Mark completed work "done", current work "in_progress", stalled/errored work "blocked", abandoned work "dropped", and planned work "pending".
-- Keep activeNodeId pointed at the most specific node currently being worked on (or null if idle/finished).
-- Ignore trivial chatter or intermediate noise unless it changes the task structure, findings, or outcome.
+Rules:
+1. Everything is a step. There is NO root goal, NO status (do NOT mark steps done or in-progress), and NO separate title vs description. Every step has ONLY a single "text" string. Chronological order in the tree shows progression — steps at the end are what is currently happening.
+2. Maximum 20 words per step (hard limit). Keep each step concrete and specific (name key files, functions, commands, errors, or findings). If multiple things happen and cannot fit cleanly in 20 words, split them into multiple steps!
+3. Add enough granular steps and substeps: record each distinct user request, investigation finding, root cause, code edit, build/test run, failure, or fix as its own concise step rather than collapsing an entire turn into one vague line.
+4. Keep nesting shallow and NEVER create redundant wrapper steps:
+   - Top-level steps (parentId: null) are the main tasks or actions in order. Work can happen across multiple sibling steps in parallel.
+   - NEVER add an umbrella step that merely restates its children (BAD: parent "Build and test" with children "Build project" and "Run tests" — GOOD: just two sibling steps "Build project" and "Run tests").
+   - NEVER nest a single child under a parent that says almost the same thing.
+   - Only nest substeps under a parent step when a concrete task breaks into several distinct sub-actions, discoveries, or debugging attempts (keep tree depth to 1–2 levels in almost all cases, 3 max).
+5. Output ONLY a JSON delta object describing changes for the NEW conversation items — never restate unchanged steps.
 
 Return ONLY valid JSON (no markdown fences, no commentary) matching this schema:
 {
-  "note": "brief 1-line description of what changed in this chunk",
+  "note": "brief 1-line note on what this delta adds/changes",
   "ops": [
-    { "op": "set_goal", "goal": "..." },
-    { "op": "add", "id": "t1", "parentId": null, "title": "...", "status": "in_progress", "summary": "...", "details": "optional key files/errors" },
-    { "op": "update", "id": "t1", "status": "done", "summary": "..." },
-    { "op": "set_active", "id": "t1.1" },
-    { "op": "remove", "id": "t_obsolete" }
+    { "op": "add", "id": "s1", "parentId": null, "text": "Investigate OAuth login redirect loop on staging" },
+    { "op": "add", "id": "s1.1", "parentId": "s1", "text": "Find trailing-slash mismatch on redirect_uri in auth/callback.ts" },
+    { "op": "add", "id": "s1.2", "parentId": "s1", "text": "Normalize callback URL before exchanging authorization code" },
+    { "op": "add", "id": "s2", "parentId": null, "text": "Run auth integration tests and confirm redirect passes" },
+    { "op": "update", "id": "s1.2", "text": "Normalize callback URL and strip duplicate state params in auth/callback.ts" },
+    { "op": "remove", "id": "s_redundant" }
   ]
 }
-If nothing meaningful changed in this chunk, return: { "note": "No tree changes", "ops": [] }`;
+If nothing meaningful happened in this chunk, return: { "note": "No new steps", "ops": [] }`;
 
 export const DEFAULT_STEP_PROMPT_TEMPLATE = `=== CURRENT SUMMARY TREE ===
 {{CURRENT_TREE}}
@@ -113,21 +100,6 @@ export const DEFAULT_STEP_PROMPT_TEMPLATE = `=== CURRENT SUMMARY TREE ===
 {{NEW_ITEMS}}
 
 Produce the JSON delta ("note" + "ops") to update the summary tree for the NEW items only.`;
-
-const VALID_STATUSES = new Set<SummaryNodeStatus>([
-  "pending",
-  "in_progress",
-  "done",
-  "blocked",
-  "dropped",
-]);
-
-function normalizeStatus(value: unknown, fallback: SummaryNodeStatus = "in_progress"): SummaryNodeStatus {
-  if (typeof value === "string" && VALID_STATUSES.has(value as SummaryNodeStatus)) {
-    return value as SummaryNodeStatus;
-  }
-  return fallback;
-}
 
 function truncateText(text: string, maxChars: number): string {
   if (maxChars <= 0 || text.length <= maxChars) return text;
@@ -358,22 +330,23 @@ export function formatTurnItem(
   };
 }
 
+export function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
 export function renderTreeForPrompt(
   tree: SummaryTreeState,
   options?: {
-    /** Completed nodes older than this many steps collapse to title-only so they fall out of context. */
+    /** Subtrees untouched for more than this many runs collapse their children in the prompt. */
     readonly pruneDoneAfterSteps?: number;
   },
 ): string {
-  const pruneAfter = options?.pruneDoneAfterSteps ?? 3;
-  if (!tree.goal && tree.nodes.length === 0) {
-    return "(empty tree — no goal or nodes yet)";
+  const collapseAfter = options?.pruneDoneAfterSteps ?? 4;
+  if (tree.nodes.length === 0) {
+    return "(empty tree — no steps yet)";
   }
-
-  const lines: string[] = [];
-  lines.push(`Goal: ${tree.goal || "(unset)"}`);
-  lines.push(`Active node: ${tree.activeNodeId ?? "none"}`);
-  lines.push(`Step: ${tree.stepCount}`);
 
   const childrenByParent = new Map<string | null, SummaryTreeNode[]>();
   const validIds = new Set(tree.nodes.map((n) => n.id));
@@ -384,6 +357,28 @@ export function renderTreeForPrompt(
     else childrenByParent.set(parentKey, [node]);
   }
 
+  const subtreeStats = new Map<string, { maxStep: number; descendantCount: number }>();
+  const computeStats = (node: SummaryTreeNode, seen: Set<string>): { maxStep: number; descendantCount: number } => {
+    const cached = subtreeStats.get(node.id);
+    if (cached) return cached;
+    if (seen.has(node.id)) return { maxStep: node.updatedAtStep, descendantCount: 0 };
+    seen.add(node.id);
+    let maxStep = node.updatedAtStep;
+    let descendantCount = 0;
+    for (const child of childrenByParent.get(node.id) ?? []) {
+      const childStats = computeStats(child, seen);
+      if (childStats.maxStep > maxStep) maxStep = childStats.maxStep;
+      descendantCount += 1 + childStats.descendantCount;
+    }
+    const result = { maxStep, descendantCount };
+    subtreeStats.set(node.id, result);
+    return result;
+  };
+  for (const node of tree.nodes) {
+    computeStats(node, new Set());
+  }
+
+  const lines: string[] = [];
   const visited = new Set<string>();
   const walk = (parentId: string | null, depth: number) => {
     const children = childrenByParent.get(parentId) ?? [];
@@ -391,23 +386,17 @@ export function renderTreeForPrompt(
       if (visited.has(node.id)) continue;
       visited.add(node.id);
       const indent = "  ".repeat(depth);
-      const activeTag = node.id === tree.activeNodeId ? " *ACTIVE*" : "";
-      const age = tree.stepCount - node.updatedAtStep;
-      const isPruned =
-        (node.status === "done" || node.status === "dropped") &&
-        age > pruneAfter &&
-        node.id !== tree.activeNodeId;
-      if (isPruned) {
-        lines.push(`${indent}- [${node.id}] (${node.status}) ${node.title} [collapsed]`);
-      } else {
+      const stats = subtreeStats.get(node.id);
+      const age = tree.stepCount - (stats?.maxStep ?? node.updatedAtStep);
+      const hasDescendants = (stats?.descendantCount ?? 0) > 0;
+      if (hasDescendants && age > collapseAfter) {
         lines.push(
-          `${indent}- [${node.id}] (${node.status})${activeTag} ${node.title}: ${node.summary}`,
+          `${indent}- [${node.id}] ${node.text} (+${stats!.descendantCount} older substeps collapsed)`,
         );
-        if (node.details) {
-          lines.push(`${indent}  details: ${node.details}`);
-        }
+      } else {
+        lines.push(`${indent}- [${node.id}] ${node.text}`);
+        walk(node.id, depth + 1);
       }
-      walk(node.id, depth + 1);
     }
   };
   walk(null, 0);
@@ -480,6 +469,17 @@ export function extractJsonCandidate(rawText: string): string {
   return candidate;
 }
 
+function extractStepText(obj: Record<string, unknown>): string | undefined {
+  if (typeof obj.text === "string" && obj.text.trim()) return obj.text.trim();
+  if (typeof obj.title === "string" && obj.title.trim()) {
+    const title = obj.title.trim();
+    const summary = typeof obj.summary === "string" && obj.summary.trim() ? obj.summary.trim() : "";
+    return summary ? `${title} — ${summary}` : title;
+  }
+  if (typeof obj.summary === "string" && obj.summary.trim()) return obj.summary.trim();
+  return undefined;
+}
+
 export function parseSummaryDelta(rawText: string): {
   readonly delta: SummaryTreeDelta | null;
   readonly error: string | null;
@@ -496,38 +496,27 @@ export function parseSummaryDelta(rawText: string): {
       if (!entry || typeof entry !== "object") continue;
       const obj = entry as Record<string, unknown>;
       const op = obj.op;
-      if (op === "set_goal" && typeof obj.goal === "string") {
-        ops.push({ op: "set_goal", goal: obj.goal.trim() });
-      } else if (op === "add" && typeof obj.id === "string" && typeof obj.title === "string") {
+      if (op === "add" && typeof obj.id === "string") {
+        const text = extractStepText(obj);
+        if (!text) continue;
         ops.push({
           op: "add",
           id: obj.id.trim(),
-          parentId: typeof obj.parentId === "string" && obj.parentId.trim() ? obj.parentId.trim() : null,
-          title: obj.title.trim(),
-          status: normalizeStatus(obj.status, "in_progress"),
-          summary: typeof obj.summary === "string" ? obj.summary.trim() : "",
-          ...(typeof obj.details === "string" && obj.details.trim()
-            ? { details: obj.details.trim() }
-            : {}),
+          parentId:
+            typeof obj.parentId === "string" && obj.parentId.trim() ? obj.parentId.trim() : null,
+          text,
         });
       } else if (op === "update" && typeof obj.id === "string") {
+        const text = extractStepText(obj);
         ops.push({
           op: "update",
           id: obj.id.trim(),
-          ...(typeof obj.title === "string" ? { title: obj.title.trim() } : {}),
-          ...(obj.status !== undefined ? { status: normalizeStatus(obj.status) } : {}),
-          ...(typeof obj.summary === "string" ? { summary: obj.summary.trim() } : {}),
-          ...(typeof obj.details === "string" ? { details: obj.details.trim() } : {}),
+          ...(text !== undefined ? { text } : {}),
           ...(obj.parentId === null
             ? { parentId: null }
             : typeof obj.parentId === "string"
               ? { parentId: obj.parentId.trim() || null }
               : {}),
-        });
-      } else if (op === "set_active") {
-        ops.push({
-          op: "set_active",
-          id: typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : null,
         });
       } else if (op === "remove" && typeof obj.id === "string") {
         ops.push({ op: "remove", id: obj.id.trim() });
@@ -554,24 +543,16 @@ export function applySummaryDelta(
   sourceRange?: { readonly fromIndex: number; readonly toIndex: number },
 ): SummaryTreeState {
   const nextStep = tree.stepCount + 1;
-  let goal = tree.goal;
-  let activeNodeId = tree.activeNodeId;
   const nodes = [...tree.nodes];
 
   for (const op of delta.ops) {
     switch (op.op) {
-      case "set_goal":
-        goal = op.goal;
-        break;
       case "add": {
         const existingIndex = nodes.findIndex((n) => n.id === op.id);
         const nextNode: SummaryTreeNode = {
           id: op.id,
           parentId: op.parentId,
-          title: op.title,
-          status: op.status,
-          summary: op.summary,
-          ...(op.details !== undefined ? { details: op.details } : {}),
+          text: op.text,
           ...(sourceRange ? { sourceRange } : {}),
           updatedAtStep: nextStep,
         };
@@ -588,10 +569,7 @@ export function applySummaryDelta(
           const prev = nodes[idx]!;
           nodes[idx] = {
             ...prev,
-            ...(op.title !== undefined ? { title: op.title } : {}),
-            ...(op.status !== undefined ? { status: op.status } : {}),
-            ...(op.summary !== undefined ? { summary: op.summary } : {}),
-            ...(op.details !== undefined ? { details: op.details } : {}),
+            ...(op.text !== undefined ? { text: op.text } : {}),
             ...(op.parentId !== undefined ? { parentId: op.parentId } : {}),
             ...(sourceRange
               ? {
@@ -606,9 +584,6 @@ export function applySummaryDelta(
         }
         break;
       }
-      case "set_active":
-        activeNodeId = op.id;
-        break;
       case "remove": {
         const toRemove = new Set<string>([op.id]);
         let grew = true;
@@ -626,17 +601,12 @@ export function applySummaryDelta(
             nodes.splice(i, 1);
           }
         }
-        if (activeNodeId && toRemove.has(activeNodeId)) {
-          activeNodeId = null;
-        }
         break;
       }
     }
   }
 
   return {
-    goal,
-    activeNodeId,
     nodes,
     stepCount: nextStep,
   };
@@ -664,8 +634,13 @@ export function buildCriticPrompt(input: {
 
   const firstPos = input.items[0]?.position ?? 0;
   const lastPos = input.items[input.items.length - 1]?.position ?? 0;
-  return `You are evaluating the quality of an incremental hierarchical tree summary of a software engineering conversation.
-Compare the generated summary tree against the actual conversation transcript (including thinking and tool calls). Be concrete, cite item numbers like [#12], point out missed subtasks, wrong statuses, hallucinations, or prompt improvements.
+  return `You are evaluating the quality of an incremental chronological task-tree summary of a software engineering conversation.
+Design criteria for the tree:
+- Every item is a single concise step ("text" <= 20 words, no status badges, no separate title/description, no root goal).
+- Sufficient granularity: distinct actions, findings, bugs, edits, and test runs should get their own steps/substeps rather than being lumped together.
+- Shallow, meaningful nesting: NO redundant wrapper steps (e.g. a parent "Build and test" wrapping "Build" and "Run" should just be two separate steps).
+
+Compare the generated summary tree against the actual conversation transcript (including thinking and tool calls). Be concrete, cite item positions like [#12], point out missed steps, over-nesting/redundant wrappers, steps over 20 words, hallucinations, or prompt improvements.
 
 === GENERATED SUMMARY TREE ===
 ${fullTree}
