@@ -1,0 +1,623 @@
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+
+export type SummaryNodeStatus = "pending" | "in_progress" | "done" | "blocked" | "dropped";
+
+export interface SummaryTreeNode {
+  readonly id: string;
+  readonly parentId: string | null;
+  readonly title: string;
+  readonly status: SummaryNodeStatus;
+  readonly summary: string;
+  readonly details?: string;
+  readonly sourceRange?: {
+    readonly fromIndex: number;
+    readonly toIndex: number;
+  };
+  readonly updatedAtStep: number;
+}
+
+export interface SummaryTreeState {
+  readonly goal: string;
+  readonly activeNodeId: string | null;
+  readonly nodes: ReadonlyArray<SummaryTreeNode>;
+  readonly stepCount: number;
+}
+
+export type SummaryTreeOp =
+  | { readonly op: "set_goal"; readonly goal: string }
+  | {
+      readonly op: "add";
+      readonly id: string;
+      readonly parentId: string | null;
+      readonly title: string;
+      readonly status: SummaryNodeStatus;
+      readonly summary: string;
+      readonly details?: string;
+    }
+  | {
+      readonly op: "update";
+      readonly id: string;
+      readonly title?: string;
+      readonly status?: SummaryNodeStatus;
+      readonly summary?: string;
+      readonly details?: string;
+      readonly parentId?: string | null;
+    }
+  | { readonly op: "set_active"; readonly id: string | null }
+  | { readonly op: "remove"; readonly id: string };
+
+export interface SummaryTreeDelta {
+  readonly note?: string;
+  readonly ops: ReadonlyArray<SummaryTreeOp>;
+}
+
+export interface FormattedTurnItem {
+  readonly index: number;
+  readonly id: string;
+  readonly type: string;
+  readonly role: "user" | "assistant" | "thinking" | "tool" | "system";
+  readonly label: string;
+  readonly body: string;
+  readonly meta?: string;
+}
+
+export const EMPTY_SUMMARY_TREE: SummaryTreeState = {
+  goal: "",
+  activeNodeId: null,
+  nodes: [],
+  stepCount: 0,
+};
+
+export const DEFAULT_SYSTEM_PROMPT = `You maintain an incremental hierarchical task-tree summary of a software engineering conversation.
+
+Your job:
+- Track the overarching goal, major tasks, subtasks, and discoveries as a clean tree.
+- Output ONLY a JSON delta object describing changes to apply to the current tree — never restate unchanged nodes.
+- Keep node titles short (3-8 words) and summaries crisp (1-2 sentences capturing decisions, findings, or outcomes).
+- Mark completed work "done", current work "in_progress", stalled/errored work "blocked", abandoned work "dropped", and planned work "pending".
+- Keep activeNodeId pointed at the most specific node currently being worked on (or null if idle/finished).
+- Ignore trivial chatter or intermediate noise unless it changes the task structure, findings, or outcome.
+
+Return ONLY valid JSON (no markdown fences, no commentary) matching this schema:
+{
+  "note": "brief 1-line description of what changed in this chunk",
+  "ops": [
+    { "op": "set_goal", "goal": "..." },
+    { "op": "add", "id": "t1", "parentId": null, "title": "...", "status": "in_progress", "summary": "...", "details": "optional key files/errors" },
+    { "op": "update", "id": "t1", "status": "done", "summary": "..." },
+    { "op": "set_active", "id": "t1.1" },
+    { "op": "remove", "id": "t_obsolete" }
+  ]
+}
+If nothing meaningful changed in this chunk, return: { "note": "No tree changes", "ops": [] }`;
+
+export const DEFAULT_STEP_PROMPT_TEMPLATE = `=== CURRENT SUMMARY TREE ===
+{{CURRENT_TREE}}
+
+=== RECENT CONTEXT (for continuity only — already summarized) ===
+{{RECENT_CONTEXT}}
+
+=== NEW CONVERSATION ITEMS TO INCORPORATE ===
+{{NEW_ITEMS}}
+
+Produce the JSON delta ("note" + "ops") to update the summary tree for the NEW items only.`;
+
+const VALID_STATUSES = new Set<SummaryNodeStatus>([
+  "pending",
+  "in_progress",
+  "done",
+  "blocked",
+  "dropped",
+]);
+
+function normalizeStatus(value: unknown, fallback: SummaryNodeStatus = "in_progress"): SummaryNodeStatus {
+  if (typeof value === "string" && VALID_STATUSES.has(value as SummaryNodeStatus)) {
+    return value as SummaryNodeStatus;
+  }
+  return fallback;
+}
+
+function truncateText(text: string, maxChars: number): string {
+  if (maxChars <= 0 || text.length <= maxChars) return text;
+  const omitted = text.length - maxChars;
+  return `${text.slice(0, maxChars)}\n... [truncated ${omitted} chars]`;
+}
+
+function stringifyUnknown(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+export function formatTurnItem(
+  row: OrchestrationV2ProjectedTurnItem,
+  index: number,
+): FormattedTurnItem {
+  const item = row.item;
+  const id = String(row.sourceItemId);
+  switch (item.type) {
+    case "user_message":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "user",
+        label: "User",
+        body: item.text || "(empty user message)",
+      };
+    case "assistant_message":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "assistant",
+        label: item.phase ? `Assistant (${item.phase})` : "Assistant",
+        body: item.text || "(empty assistant message)",
+      };
+    case "reasoning":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "thinking",
+        label: "Thinking",
+        body: item.text || "(empty reasoning)",
+      };
+    case "command_execution": {
+      const parts = [`$ ${item.input}`];
+      if (item.exitCode !== undefined) parts.push(`exit=${item.exitCode}`);
+      if (item.output) parts.push(item.output);
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "tool",
+        label: item.description ? `Command: ${item.description}` : "Command",
+        body: parts.join("\n"),
+        ...(item.exitCode !== undefined ? { meta: `exit ${item.exitCode}` } : {}),
+      };
+    }
+    case "file_change": {
+      const summary = [
+        item.operation ? `${item.operation} ${item.fileName}` : item.fileName,
+        item.additions !== undefined || item.deletions !== undefined
+          ? `(+${item.additions ?? 0}/-${item.deletions ?? 0})`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+      const diff = item.diffStr ?? item.newStr ?? "";
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "tool",
+        label: `File: ${item.fileName}`,
+        body: diff ? `${summary}\n${diff}` : summary,
+      };
+    }
+    case "file_search":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "tool",
+        label: `File search${item.pattern ? `: ${item.pattern}` : ""}`,
+        body: item.results
+          ? item.results.map((r) => stringifyUnknown(r)).join("\n")
+          : item.pattern ?? "",
+      };
+    case "web_search":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "tool",
+        label: "Web search",
+        body: [
+          item.patterns?.length ? `Queries: ${item.patterns.join(", ")}` : "",
+          item.results ? stringifyUnknown(item.results) : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      };
+    case "dynamic_tool":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "tool",
+        label: `Tool: ${item.toolName ?? "unknown"}`,
+        body: [
+          `Input: ${stringifyUnknown(item.input)}`,
+          item.output !== undefined ? `Output: ${stringifyUnknown(item.output)}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      };
+    case "subagent":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "tool",
+        label: `Subagent (${item.providerInstanceId})`,
+        body: [
+          item.prompt ? `Prompt: ${item.prompt}` : "",
+          item.result ? `Result: ${item.result}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      };
+    case "todo_list":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "system",
+        label: "Todo list",
+        body: item.steps
+          .map((s) => `[${s.status}] ${s.step}`)
+          .join("\n"),
+      };
+    case "proposed_plan":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "assistant",
+        label: "Proposed plan",
+        body: item.markdown,
+      };
+    case "compaction":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "system",
+        label: "Compaction",
+        body: item.summary ?? "Context compacted",
+      };
+    case "error":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "system",
+        label: "Error",
+        body: item.failure.message,
+      };
+    case "system_notice":
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "system",
+        label: "Notice",
+        body: item.message,
+      };
+    default:
+      return {
+        index,
+        id,
+        type: item.type,
+        role: "system",
+        label: item.type,
+        body: stringifyUnknown(item),
+      };
+  }
+}
+
+export function renderTreeForPrompt(
+  tree: SummaryTreeState,
+  options?: {
+    /** Completed nodes older than this many steps collapse to title-only so they fall out of context. */
+    readonly pruneDoneAfterSteps?: number;
+  },
+): string {
+  const pruneAfter = options?.pruneDoneAfterSteps ?? 3;
+  if (!tree.goal && tree.nodes.length === 0) {
+    return "(empty tree — no goal or nodes yet)";
+  }
+
+  const lines: string[] = [];
+  lines.push(`Goal: ${tree.goal || "(unset)"}`);
+  lines.push(`Active node: ${tree.activeNodeId ?? "none"}`);
+  lines.push(`Step: ${tree.stepCount}`);
+
+  const childrenByParent = new Map<string | null, SummaryTreeNode[]>();
+  const validIds = new Set(tree.nodes.map((n) => n.id));
+  for (const node of tree.nodes) {
+    const parentKey = node.parentId && validIds.has(node.parentId) ? node.parentId : null;
+    const list = childrenByParent.get(parentKey);
+    if (list) list.push(node);
+    else childrenByParent.set(parentKey, [node]);
+  }
+
+  const visited = new Set<string>();
+  const walk = (parentId: string | null, depth: number) => {
+    const children = childrenByParent.get(parentId) ?? [];
+    for (const node of children) {
+      if (visited.has(node.id)) continue;
+      visited.add(node.id);
+      const indent = "  ".repeat(depth);
+      const activeTag = node.id === tree.activeNodeId ? " *ACTIVE*" : "";
+      const age = tree.stepCount - node.updatedAtStep;
+      const isPruned =
+        (node.status === "done" || node.status === "dropped") &&
+        age > pruneAfter &&
+        node.id !== tree.activeNodeId;
+      if (isPruned) {
+        lines.push(`${indent}- [${node.id}] (${node.status}) ${node.title} [collapsed]`);
+      } else {
+        lines.push(
+          `${indent}- [${node.id}] (${node.status})${activeTag} ${node.title}: ${node.summary}`,
+        );
+        if (node.details) {
+          lines.push(`${indent}  details: ${node.details}`);
+        }
+      }
+      walk(node.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return lines.join("\n");
+}
+
+export function buildSummarizerPrompt(input: {
+  readonly systemPrompt: string;
+  readonly stepPromptTemplate: string;
+  readonly tree: SummaryTreeState;
+  readonly allItems: ReadonlyArray<FormattedTurnItem>;
+  readonly fromIndex: number;
+  readonly toIndex: number;
+  readonly recentContextCount: number;
+  readonly pruneDoneAfterSteps: number;
+  readonly maxItemChars: number;
+  readonly includeThinking: boolean;
+  readonly includeTools: boolean;
+}): string {
+  const filterItem = (item: FormattedTurnItem) => {
+    if (!input.includeThinking && item.role === "thinking") return false;
+    if (!input.includeTools && item.role === "tool") return false;
+    return true;
+  };
+
+  const recentStart = Math.max(0, input.fromIndex - input.recentContextCount);
+  const recentItems = input.allItems.slice(recentStart, input.fromIndex).filter(filterItem);
+  const newItems = input.allItems.slice(input.fromIndex, input.toIndex + 1).filter(filterItem);
+
+  const formatList = (items: ReadonlyArray<FormattedTurnItem>, maxChars: number) =>
+    items.length === 0
+      ? "(none)"
+      : items
+          .map(
+            (item) =>
+              `[#${item.index} ${item.label}]\n${truncateText(item.body, maxChars)}`,
+          )
+          .join("\n\n");
+
+  const renderedTree = renderTreeForPrompt(input.tree, {
+    pruneDoneAfterSteps: input.pruneDoneAfterSteps,
+  });
+  const recentBlock = formatList(recentItems, Math.min(input.maxItemChars, 400));
+  const newBlock = formatList(newItems, input.maxItemChars);
+
+  const stepPrompt = input.stepPromptTemplate
+    .replace("{{CURRENT_TREE}}", renderedTree)
+    .replace("{{RECENT_CONTEXT}}", recentBlock)
+    .replace("{{NEW_ITEMS}}", newBlock);
+
+  return `${input.systemPrompt.trim()}\n\n${stepPrompt.trim()}`;
+}
+
+export function extractJsonCandidate(rawText: string): string {
+  const trimmed = rawText.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced?.[1]?.trim() ?? trimmed;
+  const firstBrace = candidate.indexOf("{");
+  const lastBrace = candidate.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return candidate.slice(firstBrace, lastBrace + 1);
+  }
+  return candidate;
+}
+
+export function parseSummaryDelta(rawText: string): {
+  readonly delta: SummaryTreeDelta | null;
+  readonly error: string | null;
+} {
+  try {
+    const jsonText = extractJsonCandidate(rawText);
+    const parsed = JSON.parse(jsonText) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") {
+      return { delta: null, error: "Response is not a JSON object." };
+    }
+    const rawOps = Array.isArray(parsed.ops) ? parsed.ops : [];
+    const ops: SummaryTreeOp[] = [];
+    for (const entry of rawOps) {
+      if (!entry || typeof entry !== "object") continue;
+      const obj = entry as Record<string, unknown>;
+      const op = obj.op;
+      if (op === "set_goal" && typeof obj.goal === "string") {
+        ops.push({ op: "set_goal", goal: obj.goal.trim() });
+      } else if (op === "add" && typeof obj.id === "string" && typeof obj.title === "string") {
+        ops.push({
+          op: "add",
+          id: obj.id.trim(),
+          parentId: typeof obj.parentId === "string" && obj.parentId.trim() ? obj.parentId.trim() : null,
+          title: obj.title.trim(),
+          status: normalizeStatus(obj.status, "in_progress"),
+          summary: typeof obj.summary === "string" ? obj.summary.trim() : "",
+          ...(typeof obj.details === "string" && obj.details.trim()
+            ? { details: obj.details.trim() }
+            : {}),
+        });
+      } else if (op === "update" && typeof obj.id === "string") {
+        ops.push({
+          op: "update",
+          id: obj.id.trim(),
+          ...(typeof obj.title === "string" ? { title: obj.title.trim() } : {}),
+          ...(obj.status !== undefined ? { status: normalizeStatus(obj.status) } : {}),
+          ...(typeof obj.summary === "string" ? { summary: obj.summary.trim() } : {}),
+          ...(typeof obj.details === "string" ? { details: obj.details.trim() } : {}),
+          ...(obj.parentId === null
+            ? { parentId: null }
+            : typeof obj.parentId === "string"
+              ? { parentId: obj.parentId.trim() || null }
+              : {}),
+        });
+      } else if (op === "set_active") {
+        ops.push({
+          op: "set_active",
+          id: typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : null,
+        });
+      } else if (op === "remove" && typeof obj.id === "string") {
+        ops.push({ op: "remove", id: obj.id.trim() });
+      }
+    }
+    return {
+      delta: {
+        ...(typeof parsed.note === "string" ? { note: parsed.note.trim() } : {}),
+        ops,
+      },
+      error: null,
+    };
+  } catch (error) {
+    return {
+      delta: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+export function applySummaryDelta(
+  tree: SummaryTreeState,
+  delta: SummaryTreeDelta,
+  sourceRange?: { readonly fromIndex: number; readonly toIndex: number },
+): SummaryTreeState {
+  const nextStep = tree.stepCount + 1;
+  let goal = tree.goal;
+  let activeNodeId = tree.activeNodeId;
+  const nodes = [...tree.nodes];
+
+  for (const op of delta.ops) {
+    switch (op.op) {
+      case "set_goal":
+        goal = op.goal;
+        break;
+      case "add": {
+        const existingIndex = nodes.findIndex((n) => n.id === op.id);
+        const nextNode: SummaryTreeNode = {
+          id: op.id,
+          parentId: op.parentId,
+          title: op.title,
+          status: op.status,
+          summary: op.summary,
+          ...(op.details !== undefined ? { details: op.details } : {}),
+          ...(sourceRange ? { sourceRange } : {}),
+          updatedAtStep: nextStep,
+        };
+        if (existingIndex >= 0) {
+          nodes[existingIndex] = nextNode;
+        } else {
+          nodes.push(nextNode);
+        }
+        break;
+      }
+      case "update": {
+        const idx = nodes.findIndex((n) => n.id === op.id);
+        if (idx >= 0) {
+          const prev = nodes[idx]!;
+          nodes[idx] = {
+            ...prev,
+            ...(op.title !== undefined ? { title: op.title } : {}),
+            ...(op.status !== undefined ? { status: op.status } : {}),
+            ...(op.summary !== undefined ? { summary: op.summary } : {}),
+            ...(op.details !== undefined ? { details: op.details } : {}),
+            ...(op.parentId !== undefined ? { parentId: op.parentId } : {}),
+            ...(sourceRange
+              ? {
+                  sourceRange: {
+                    fromIndex: prev.sourceRange?.fromIndex ?? sourceRange.fromIndex,
+                    toIndex: sourceRange.toIndex,
+                  },
+                }
+              : {}),
+            updatedAtStep: nextStep,
+          };
+        }
+        break;
+      }
+      case "set_active":
+        activeNodeId = op.id;
+        break;
+      case "remove": {
+        const toRemove = new Set<string>([op.id]);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const node of nodes) {
+            if (node.parentId && toRemove.has(node.parentId) && !toRemove.has(node.id)) {
+              toRemove.add(node.id);
+              grew = true;
+            }
+          }
+        }
+        for (let i = nodes.length - 1; i >= 0; i--) {
+          if (toRemove.has(nodes[i]!.id)) {
+            nodes.splice(i, 1);
+          }
+        }
+        if (activeNodeId && toRemove.has(activeNodeId)) {
+          activeNodeId = null;
+        }
+        break;
+      }
+    }
+  }
+
+  return {
+    goal,
+    activeNodeId,
+    nodes,
+    stepCount: nextStep,
+  };
+}
+
+export function buildCriticPrompt(input: {
+  readonly tree: SummaryTreeState;
+  readonly items: ReadonlyArray<FormattedTurnItem>;
+  readonly history: ReadonlyArray<{ readonly role: "user" | "assistant"; readonly text: string }>;
+  readonly question: string;
+  readonly maxTranscriptChars?: number;
+}): string {
+  const maxChars = input.maxTranscriptChars ?? 40_000;
+  const fullTree = renderTreeForPrompt(input.tree, { pruneDoneAfterSteps: 9999 });
+  const transcript = truncateText(
+    input.items.map((item) => `[#${item.index} ${item.label}]\n${item.body}`).join("\n\n"),
+    maxChars,
+  );
+  const priorChat =
+    input.history.length > 0
+      ? `\n\n=== PRIOR EVALUATION CHAT ===\n${input.history
+          .map((m) => `${m.role === "user" ? "User" : "Evaluator"}: ${m.text}`)
+          .join("\n\n")}`
+      : "";
+
+  return `You are evaluating the quality of an incremental hierarchical tree summary of a software engineering conversation.
+Compare the generated summary tree against the actual conversation transcript (including thinking and tool calls). Be concrete, cite item numbers like [#12], point out missed subtasks, wrong statuses, hallucinations, or prompt improvements.
+
+=== GENERATED SUMMARY TREE ===
+${fullTree}
+
+=== ACTUAL CONVERSATION TRANSCRIPT (0..${Math.max(0, input.items.length - 1)}) ===
+${transcript}${priorChat}
+
+=== USER QUESTION ===
+${input.question}`;
+}

@@ -5,6 +5,7 @@ import {
   CheckIcon,
   FolderIcon,
   FolderPlusIcon,
+  GitBranchIcon,
   ListChecksIcon,
   SettingsIcon,
   StickyNoteIcon,
@@ -30,6 +31,7 @@ export interface SidebarInlineProjectsProps {
   readonly onOpenAddProject: () => void;
   readonly onOpenNotes: () => void;
   readonly onOpenPlans: () => void;
+  readonly onOpenSummaryLab: () => void;
 }
 
 export function SidebarInlineProjects({
@@ -45,6 +47,7 @@ export function SidebarInlineProjects({
   onOpenAddProject,
   onOpenNotes,
   onOpenPlans,
+  onOpenSummaryLab,
 }: SidebarInlineProjectsProps) {
   const gt = useGT();
   const selectedSet = new Set(projectScopeKeys);
@@ -93,6 +96,15 @@ export function SidebarInlineProjects({
             <span>
               <T>Notes</T>
             </span>
+          </button>
+          <button
+            type="button"
+            title={gt`Summary Tree Lab`}
+            aria-label={gt`Summary Tree Lab`}
+            onClick={onOpenSummaryLab}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-sky-400 transition-colors hover:bg-sidebar-row-hover hover:text-sky-300"
+          >
+            <GitBranchIcon className="size-3.5 shrink-0" />
           </button>
           <button
             type="button"

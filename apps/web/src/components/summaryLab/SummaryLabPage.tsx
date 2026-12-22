@@ -1,0 +1,1280 @@
+import { useAtomValue } from "@effect/atom-react";
+import type {
+  ModelSelection,
+  ProviderInstanceId,
+  ServerProvider,
+} from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/client-runtime/state/models";
+import {
+  BotIcon,
+  BrainIcon,
+  CheckCircle2Icon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CircleDashedIcon,
+  CircleDotIcon,
+  ClockIcon,
+  Code2Icon,
+  GitBranchIcon,
+  HistoryIcon,
+  Loader2Icon,
+  MessageSquareIcon,
+  PlayIcon,
+  RotateCcwIcon,
+  SendIcon,
+  SlidersHorizontalIcon,
+  SparklesIcon,
+  SquareIcon,
+  UserIcon,
+  WrenchIcon,
+  XCircleIcon,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import { cn } from "../../lib/utils";
+import { usePrimaryEnvironmentId } from "../../state/environments";
+import {
+  useQuietThreadShells,
+  useThreadHistory,
+  useThreadProjection,
+  useThreadVisibleTurnItems,
+} from "../../state/entities";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { threadEnvironment } from "../../state/threads";
+import { Button } from "../ui/button";
+import { runSummaryLabPrompt } from "./summaryLabApi";
+import {
+  applySummaryDelta,
+  buildCriticPrompt,
+  buildSummarizerPrompt,
+  DEFAULT_STEP_PROMPT_TEMPLATE,
+  DEFAULT_SYSTEM_PROMPT,
+  EMPTY_SUMMARY_TREE,
+  formatTurnItem,
+  parseSummaryDelta,
+  type FormattedTurnItem,
+  type SummaryNodeStatus,
+  type SummaryTreeDelta,
+  type SummaryTreeNode,
+  type SummaryTreeState,
+} from "./summaryTree";
+
+interface ModelOption {
+  readonly key: string;
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: string;
+  readonly model: string;
+  readonly label: string;
+}
+
+interface StepLogEntry {
+  readonly step: number;
+  readonly fromIndex: number;
+  readonly toIndex: number;
+  readonly modelLabel: string;
+  readonly prompt: string;
+  readonly rawResponse: string;
+  readonly delta: SummaryTreeDelta | null;
+  readonly error: string | null;
+  readonly durationMs: number;
+}
+
+interface CriticMessage {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+  readonly modelLabel?: string;
+  readonly durationMs?: number;
+}
+
+const STORAGE_SYSTEM_PROMPT = "t3code.summaryLab.systemPrompt.v1";
+const STORAGE_STEP_PROMPT = "t3code.summaryLab.stepPrompt.v1";
+
+function readStoredString(key: string, fallback: string): string {
+  try {
+    const val = window.localStorage.getItem(key);
+    return val && val.trim().length > 0 ? val : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function collectModelOptions(providers: ReadonlyArray<ServerProvider>): ModelOption[] {
+  const out: ModelOption[] = [];
+  for (const provider of providers) {
+    if (!provider.enabled) continue;
+    for (const model of provider.models) {
+      out.push({
+        key: `${provider.instanceId}::${model.slug}`,
+        instanceId: provider.instanceId,
+        driver: provider.driver,
+        model: model.slug,
+        label: `${provider.displayName ?? provider.instanceId} / ${model.name || model.slug}`,
+      });
+    }
+  }
+  return out;
+}
+
+function pickDefaultCheapModel(options: ReadonlyArray<ModelOption>): string {
+  const patterns = [
+    (o: ModelOption) => o.driver === "codex" && /luna/i.test(o.model),
+    (o: ModelOption) => /luna/i.test(o.model),
+    (o: ModelOption) => o.driver === "claudeAgent" && /haiku/i.test(o.model),
+    (o: ModelOption) => /haiku/i.test(o.model),
+    (o: ModelOption) => /mini|flash/i.test(o.model),
+  ];
+  for (const match of patterns) {
+    const found = options.find(match);
+    if (found) return found.key;
+  }
+  return options[0]?.key ?? "";
+}
+
+function pickDefaultSmartModel(options: ReadonlyArray<ModelOption>): string {
+  const patterns = [
+    (o: ModelOption) => o.driver === "claudeAgent" && /opus/i.test(o.model),
+    (o: ModelOption) => o.driver === "codex" && /astra/i.test(o.model),
+    (o: ModelOption) => o.driver === "antigravity" && /neon|carbon/i.test(o.model),
+    (o: ModelOption) => /opus|astra|sonnet|sol/i.test(o.model),
+  ];
+  for (const match of patterns) {
+    const found = options.find(match);
+    if (found) return found.key;
+  }
+  return options[0]?.key ?? "";
+}
+
+function statusBadge(status: SummaryNodeStatus) {
+  switch (status) {
+    case "done":
+      return {
+        icon: <CheckCircle2Icon className="size-3.5 text-emerald-400" />,
+        className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+        label: "done",
+      };
+    case "in_progress":
+      return {
+        icon: <CircleDotIcon className="size-3.5 text-sky-400" />,
+        className: "border-sky-500/40 bg-sky-500/15 text-sky-300",
+        label: "in progress",
+      };
+    case "blocked":
+      return {
+        icon: <XCircleIcon className="size-3.5 text-red-400" />,
+        className: "border-red-500/40 bg-red-500/15 text-red-300",
+        label: "blocked",
+      };
+    case "dropped":
+      return {
+        icon: <XCircleIcon className="size-3.5 text-muted-foreground" />,
+        className: "border-border bg-muted/40 text-muted-foreground line-through",
+        label: "dropped",
+      };
+    default:
+      return {
+        icon: <CircleDashedIcon className="size-3.5 text-muted-foreground" />,
+        className: "border-border bg-muted/40 text-muted-foreground",
+        label: "pending",
+      };
+  }
+}
+
+function roleStyle(role: FormattedTurnItem["role"]) {
+  switch (role) {
+    case "user":
+      return {
+        icon: <UserIcon className="size-3.5 text-blue-400" />,
+        badge: "bg-blue-500/15 text-blue-300 border-blue-500/30",
+        bg: "bg-blue-500/[0.04]",
+      };
+    case "assistant":
+      return {
+        icon: <BotIcon className="size-3.5 text-emerald-400" />,
+        badge: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+        bg: "bg-emerald-500/[0.03]",
+      };
+    case "thinking":
+      return {
+        icon: <BrainIcon className="size-3.5 text-amber-400" />,
+        badge: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+        bg: "bg-amber-500/[0.04]",
+      };
+    case "tool":
+      return {
+        icon: <WrenchIcon className="size-3.5 text-cyan-400" />,
+        badge: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
+        bg: "bg-cyan-500/[0.03]",
+      };
+    default:
+      return {
+        icon: <Code2Icon className="size-3.5 text-muted-foreground" />,
+        badge: "bg-muted text-muted-foreground border-border",
+        bg: "bg-muted/20",
+      };
+  }
+}
+
+function SummaryTreeBranch({
+  node,
+  childrenByParent,
+  activeNodeId,
+  depth,
+  onSelectRange,
+}: {
+  readonly node: SummaryTreeNode;
+  readonly childrenByParent: ReadonlyMap<string | null, ReadonlyArray<SummaryTreeNode>>;
+  readonly activeNodeId: string | null;
+  readonly depth: number;
+  readonly onSelectRange: (fromIndex: number, toIndex: number) => void;
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  const children = childrenByParent.get(node.id) ?? [];
+  const badge = statusBadge(node.status);
+  const isActive = node.id === activeNodeId;
+
+  return (
+    <div className={cn(depth > 0 && "ml-4 border-l border-border/60 pl-3")}>
+      <div
+        className={cn(
+          "mb-1.5 rounded-lg border px-3 py-2 transition-colors",
+          isActive
+            ? "border-sky-500/60 bg-sky-500/[0.08]"
+            : "border-border/70 bg-card/60 hover:bg-card",
+        )}
+      >
+        <div className="flex items-start gap-2">
+          {children.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setCollapsed((c) => !c)}
+              className="mt-0.5 text-muted-foreground hover:text-foreground"
+            >
+              {collapsed ? (
+                <ChevronRightIcon className="size-3.5" />
+              ) : (
+                <ChevronDownIcon className="size-3.5" />
+              )}
+            </button>
+          ) : (
+            <span className="mt-0.5 shrink-0">{badge.icon}</span>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[11px] text-muted-foreground">{node.id}</span>
+              <span
+                className={cn(
+                  "text-sm font-medium text-foreground",
+                  node.status === "dropped" && "line-through opacity-60",
+                )}
+              >
+                {node.title}
+              </span>
+              <span
+                className={cn(
+                  "rounded border px-1.5 py-0 text-[10px] font-medium",
+                  badge.className,
+                )}
+              >
+                {badge.label}
+              </span>
+              {isActive ? (
+                <span className="rounded bg-sky-500/25 px-1.5 py-0 text-[10px] font-semibold text-sky-200">
+                  ACTIVE
+                </span>
+              ) : null}
+              {node.sourceRange ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSelectRange(node.sourceRange!.fromIndex, node.sourceRange!.toIndex)
+                  }
+                  className="ml-auto rounded border border-border/60 px-1.5 py-0 font-mono text-[10px] text-muted-foreground hover:border-foreground/40 hover:text-foreground"
+                  title="Highlight source items in chat"
+                >
+                  #{node.sourceRange.fromIndex}–#{node.sourceRange.toIndex}
+                </button>
+              ) : null}
+            </div>
+            {node.summary ? (
+              <p className="mt-1 text-xs leading-relaxed text-foreground/85">{node.summary}</p>
+            ) : null}
+            {node.details ? (
+              <p className="mt-1 rounded bg-muted/40 px-2 py-1 font-mono text-[11px] text-muted-foreground">
+                {node.details}
+              </p>
+            ) : null}
+          </div>
+        </div>
+      </div>
+      {!collapsed && children.length > 0 ? (
+        <div className="mt-1">
+          {children.map((child) => (
+            <SummaryTreeBranch
+              key={child.id}
+              node={child}
+              childrenByParent={childrenByParent}
+              activeNodeId={activeNodeId}
+              depth={depth + 1}
+              onSelectRange={onSelectRange}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function SummaryLabPage() {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const threadShells = useQuietThreadShells();
+  const providers = useAtomValue(
+    primaryEnvironmentId
+      ? serverEnvironment.providersValueAtom(primaryEnvironmentId)
+      : serverEnvironment.providersValueAtom("" as never),
+  ) ?? EMPTY_SERVER_PROVIDERS;
+  const loadEarlierHistory = useAtomCommand(threadEnvironment.loadEarlierHistory);
+
+  const sortedThreads = useMemo(
+    () =>
+      [...threadShells]
+        .filter((t) => !t.archivedAt)
+        .toSorted((a, b) => Date.parse(String(b.updatedAt)) - Date.parse(String(a.updatedAt))),
+    [threadShells],
+  );
+
+  const [selectedThreadKey, setSelectedThreadKey] = useState<string>("");
+  const [threadFilter, setThreadFilter] = useState("");
+
+  useEffect(() => {
+    if (!selectedThreadKey && sortedThreads.length > 0) {
+      const first = sortedThreads[0]!;
+      setSelectedThreadKey(`${first.environmentId}::${first.threadId}`);
+    }
+  }, [selectedThreadKey, sortedThreads]);
+
+  const selectedThread = useMemo(
+    () =>
+      sortedThreads.find((t) => `${t.environmentId}::${t.threadId}` === selectedThreadKey) ?? null,
+    [sortedThreads, selectedThreadKey],
+  );
+
+  const selectedRef: ScopedThreadRef | null = useMemo(
+    () =>
+      selectedThread
+        ? { environmentId: selectedThread.environmentId, threadId: selectedThread.threadId }
+        : null,
+    [selectedThread],
+  );
+
+  const threadProjection = useThreadProjection(selectedRef);
+  const visibleTurnItems = useThreadVisibleTurnItems(selectedRef);
+  const threadHistory = useThreadHistory(selectedRef);
+
+  const formattedItems = useMemo(
+    () => visibleTurnItems.map((row, index) => formatTurnItem(row, index)),
+    [visibleTurnItems],
+  );
+
+  const modelOptions = useMemo(() => collectModelOptions(providers), [providers]);
+  const [summarizerModelKey, setSummarizerModelKey] = useState("");
+  const [criticModelKey, setCriticModelKey] = useState("");
+
+  useEffect(() => {
+    if (modelOptions.length === 0) return;
+    if (!summarizerModelKey || !modelOptions.some((o) => o.key === summarizerModelKey)) {
+      setSummarizerModelKey(pickDefaultCheapModel(modelOptions));
+    }
+    if (!criticModelKey || !modelOptions.some((o) => o.key === criticModelKey)) {
+      setCriticModelKey(pickDefaultSmartModel(modelOptions));
+    }
+  }, [modelOptions, summarizerModelKey, criticModelKey]);
+
+  const summarizerModel = modelOptions.find((o) => o.key === summarizerModelKey) ?? null;
+  const criticModel = modelOptions.find((o) => o.key === criticModelKey) ?? null;
+
+  // Summarizer state
+  const [tree, setTree] = useState<SummaryTreeState>(EMPTY_SUMMARY_TREE);
+  const [cursorIndex, setCursorIndex] = useState<number>(0); // next unsummarized item index
+  const [chunkSize, setChunkSize] = useState<number>(5);
+  const [stepLogs, setStepLogs] = useState<ReadonlyArray<StepLogEntry>>([]);
+  const [isRunning, setIsRunning] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  // Prompt & context window settings
+  const [systemPrompt, setSystemPrompt] = useState(() =>
+    readStoredString(STORAGE_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT),
+  );
+  const [stepPromptTemplate, setStepPromptTemplate] = useState(() =>
+    readStoredString(STORAGE_STEP_PROMPT, DEFAULT_STEP_PROMPT_TEMPLATE),
+  );
+  const [recentContextCount, setRecentContextCount] = useState(4);
+  const [pruneDoneAfterSteps, setPruneDoneAfterSteps] = useState(3);
+  const [maxItemChars, setMaxItemChars] = useState(1500);
+  const [includeThinking, setIncludeThinking] = useState(true);
+  const [includeTools, setIncludeTools] = useState(true);
+
+  // UI view controls
+  const [rightTab, setRightTab] = useState<"tree" | "prompts" | "critic">("tree");
+  const [showThinkingInChat, setShowThinkingInChat] = useState(true);
+  const [showToolsInChat, setShowToolsInChat] = useState(true);
+  const [highlightedRange, setHighlightedRange] = useState<{
+    from: number;
+    to: number;
+  } | null>(null);
+  const [inspectedStepIndex, setInspectedStepIndex] = useState<number | null>(null);
+
+  // Critic chat state
+  const [criticMessages, setCriticMessages] = useState<ReadonlyArray<CriticMessage>>([]);
+  const [criticInput, setCriticInput] = useState("");
+  const [criticBusy, setCriticBusy] = useState(false);
+
+  // Persist custom prompts
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_SYSTEM_PROMPT, systemPrompt);
+      window.localStorage.setItem(STORAGE_STEP_PROMPT, stepPromptTemplate);
+    } catch {
+      // ignore storage errors
+    }
+  }, [systemPrompt, stepPromptTemplate]);
+
+  const resetSummarizer = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsRunning(false);
+    setTree(EMPTY_SUMMARY_TREE);
+    setCursorIndex(0);
+    setStepLogs([]);
+    setRunError(null);
+    setHighlightedRange(null);
+    setInspectedStepIndex(null);
+    setCriticMessages([]);
+  };
+
+  // Reset when thread changes
+  useEffect(() => {
+    resetSummarizer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedThreadKey]);
+
+  const nextChunkEnd = Math.min(formattedItems.length - 1, cursorIndex + chunkSize - 1);
+
+  const previewNextPrompt = useMemo(() => {
+    if (formattedItems.length === 0 || cursorIndex >= formattedItems.length) {
+      return "(all loaded items have been summarized)";
+    }
+    return buildSummarizerPrompt({
+      systemPrompt,
+      stepPromptTemplate,
+      tree,
+      allItems: formattedItems,
+      fromIndex: cursorIndex,
+      toIndex: nextChunkEnd,
+      recentContextCount,
+      pruneDoneAfterSteps,
+      maxItemChars,
+      includeThinking,
+      includeTools,
+    });
+  }, [
+    systemPrompt,
+    stepPromptTemplate,
+    tree,
+    formattedItems,
+    cursorIndex,
+    nextChunkEnd,
+    recentContextCount,
+    pruneDoneAfterSteps,
+    maxItemChars,
+    includeThinking,
+    includeTools,
+  ]);
+
+  const runChunk = async (
+    currentTree: SummaryTreeState,
+    fromIndex: number,
+    toIndex: number,
+    signal: AbortSignal,
+  ): Promise<{ nextTree: SummaryTreeState; log: StepLogEntry } | null> => {
+    if (!summarizerModel) {
+      setRunError("Select a summarizer model first.");
+      return null;
+    }
+    const prompt = buildSummarizerPrompt({
+      systemPrompt,
+      stepPromptTemplate,
+      tree: currentTree,
+      allItems: formattedItems,
+      fromIndex,
+      toIndex,
+      recentContextCount,
+      pruneDoneAfterSteps,
+      maxItemChars,
+      includeThinking,
+      includeTools,
+    });
+    const selection: ModelSelection = {
+      instanceId: summarizerModel.instanceId,
+      model: summarizerModel.model,
+    };
+    const result = await runSummaryLabPrompt({
+      prompt,
+      modelSelection: selection,
+      signal,
+    });
+    const parsed = parseSummaryDelta(result.text);
+    const nextTree = parsed.delta
+      ? applySummaryDelta(currentTree, parsed.delta, { fromIndex, toIndex })
+      : currentTree;
+    const log: StepLogEntry = {
+      step: currentTree.stepCount + 1,
+      fromIndex,
+      toIndex,
+      modelLabel: summarizerModel.label,
+      prompt,
+      rawResponse: result.text,
+      delta: parsed.delta,
+      error: parsed.error,
+      durationMs: result.durationMs,
+    };
+    return { nextTree, log };
+  };
+
+  const handleStepTo = async (targetEndIndex: number) => {
+    if (isRunning || !summarizerModel) return;
+    if (cursorIndex >= formattedItems.length || targetEndIndex < cursorIndex) return;
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsRunning(true);
+    setRunError(null);
+
+    let workingTree = tree;
+    let workingCursor = cursorIndex;
+
+    try {
+      while (workingCursor <= targetEndIndex && workingCursor < formattedItems.length) {
+        if (controller.signal.aborted) break;
+        const end = Math.min(targetEndIndex, workingCursor + chunkSize - 1, formattedItems.length - 1);
+        const outcome = await runChunk(workingTree, workingCursor, end, controller.signal);
+        if (!outcome) break;
+        workingTree = outcome.nextTree;
+        workingCursor = end + 1;
+        setTree(workingTree);
+        setCursorIndex(workingCursor);
+        setStepLogs((prev) => [...prev, outcome.log]);
+        if (outcome.log.error) {
+          setRunError(`Step ${outcome.log.step} parse error: ${outcome.log.error}`);
+          break;
+        }
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setRunError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      abortRef.current = null;
+      setIsRunning(false);
+    }
+  };
+
+  const handleSendCritic = async (questionText: string) => {
+    const question = questionText.trim();
+    if (!question || criticBusy || !criticModel) return;
+    setCriticBusy(true);
+    setCriticInput("");
+    const userMsg: CriticMessage = { role: "user", text: question };
+    const nextHistory = [...criticMessages, userMsg];
+    setCriticMessages(nextHistory);
+    try {
+      const summarizedItems = formattedItems.slice(0, Math.max(cursorIndex, 1));
+      const prompt = buildCriticPrompt({
+        tree,
+        items: summarizedItems,
+        history: criticMessages.map((m) => ({ role: m.role, text: m.text })),
+        question,
+      });
+      const result = await runSummaryLabPrompt({
+        prompt,
+        modelSelection: {
+          instanceId: criticModel.instanceId,
+          model: criticModel.model,
+        },
+      });
+      setCriticMessages([
+        ...nextHistory,
+        {
+          role: "assistant",
+          text: result.text,
+          modelLabel: criticModel.label,
+          durationMs: result.durationMs,
+        },
+      ]);
+    } catch (error) {
+      setCriticMessages([
+        ...nextHistory,
+        {
+          role: "assistant",
+          text: `Error: ${error instanceof Error ? error.message : String(error)}`,
+        },
+      ]);
+    } finally {
+      setCriticBusy(false);
+    }
+  };
+
+  const childrenByParent = useMemo(() => {
+    const map = new Map<string | null, SummaryTreeNode[]>();
+    const validIds = new Set(tree.nodes.map((n) => n.id));
+    for (const node of tree.nodes) {
+      const parentKey = node.parentId && validIds.has(node.parentId) ? node.parentId : null;
+      const list = map.get(parentKey);
+      if (list) list.push(node);
+      else map.set(parentKey, [node]);
+    }
+    return map;
+  }, [tree.nodes]);
+
+  const rootNodes = childrenByParent.get(null) ?? [];
+
+  const filteredThreads = useMemo(() => {
+    const q = threadFilter.trim().toLowerCase();
+    if (!q) return sortedThreads.slice(0, 60);
+    return sortedThreads
+      .filter((t) => (t.title ?? t.threadId).toLowerCase().includes(q))
+      .slice(0, 60);
+  }, [sortedThreads, threadFilter]);
+
+  const displayedChatItems = useMemo(
+    () =>
+      formattedItems.filter((item) => {
+        if (!showThinkingInChat && item.role === "thinking") return false;
+        if (!showToolsInChat && item.role === "tool") return false;
+        return true;
+      }),
+    [formattedItems, showThinkingInChat, showToolsInChat],
+  );
+
+  const inspectedStep =
+    inspectedStepIndex !== null ? stepLogs[inspectedStepIndex] ?? null : null;
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+      {/* Top Toolbar */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-border/70 bg-card/40 px-4 py-2.5">
+        <div className="flex items-center gap-2 pr-2">
+          <GitBranchIcon className="size-4 text-sky-400" />
+          <h1 className="text-sm font-semibold">Summary Tree Lab</h1>
+        </div>
+
+        {/* Thread selector */}
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={threadFilter}
+            onChange={(e) => setThreadFilter(e.target.value)}
+            placeholder="Filter threads..."
+            className="h-7 w-32 rounded border border-border/70 bg-background px-2 text-xs outline-none focus:border-sky-500/60"
+          />
+          <select
+            value={selectedThreadKey}
+            onChange={(e) => setSelectedThreadKey(e.target.value)}
+            className="h-7 max-w-[260px] rounded border border-border/70 bg-background px-2 text-xs outline-none focus:border-sky-500/60"
+          >
+            {filteredThreads.map((t) => (
+              <option key={`${t.environmentId}::${t.threadId}`} value={`${t.environmentId}::${t.threadId}`}>
+                {t.title || t.threadId}
+              </option>
+            ))}
+          </select>
+          {threadHistory.hasMoreHistory && selectedRef ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={threadHistory.loading}
+              onClick={() =>
+                void loadEarlierHistory({
+                  environmentId: selectedRef.environmentId,
+                  input: { threadId: selectedRef.threadId, throughStart: true },
+                })
+              }
+            >
+              {threadHistory.loading ? (
+                <Loader2Icon className="mr-1 size-3 animate-spin" />
+              ) : (
+                <HistoryIcon className="mr-1 size-3" />
+              )}
+              Load full history
+            </Button>
+          ) : null}
+        </div>
+
+        {/* Summarizer model */}
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] text-muted-foreground">Model:</span>
+          <select
+            value={summarizerModelKey}
+            onChange={(e) => setSummarizerModelKey(e.target.value)}
+            className="h-7 max-w-[220px] rounded border border-border/70 bg-background px-2 text-xs outline-none focus:border-sky-500/60"
+          >
+            {modelOptions.map((opt) => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Step controls */}
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
+            Chunk:
+            <select
+              value={chunkSize}
+              onChange={(e) => setChunkSize(Number(e.target.value))}
+              className="h-7 rounded border border-border/70 bg-background px-1.5 text-xs text-foreground"
+            >
+              {[1, 2, 3, 5, 10, 20, 50].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {isRunning ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="destructive"
+              onClick={() => abortRef.current?.abort()}
+            >
+              <SquareIcon className="mr-1 size-3" />
+              Stop
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                size="xs"
+                variant="default"
+                disabled={cursorIndex >= formattedItems.length || !summarizerModel}
+                onClick={() => void handleStepTo(nextChunkEnd)}
+              >
+                <PlayIcon className="mr-1 size-3" />
+                Step +{Math.max(0, Math.min(chunkSize, formattedItems.length - cursorIndex))}
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={cursorIndex >= formattedItems.length || !summarizerModel}
+                onClick={() => void handleStepTo(formattedItems.length - 1)}
+              >
+                Run all
+              </Button>
+            </>
+          )}
+
+          <Button type="button" size="xs" variant="ghost" onClick={resetSummarizer}>
+            <RotateCcwIcon className="mr-1 size-3" />
+            Reset
+          </Button>
+        </div>
+      </div>
+
+      {/* Status strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 bg-muted/20 px-4 py-1 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-3">
+          <span>
+            Progress:{" "}
+            <strong className="text-foreground">
+              {cursorIndex} / {formattedItems.length}
+            </strong>{" "}
+            items ({tree.stepCount} steps, {tree.nodes.length} nodes)
+          </span>
+          {threadProjection === null && selectedRef ? (
+            <span className="flex items-center gap-1 text-amber-400">
+              <Loader2Icon className="size-3 animate-spin" /> Loading thread...
+            </span>
+          ) : null}
+          {runError ? <span className="text-red-400">{runError}</span> : null}
+        </div>
+        <div className="flex items-center gap-3">
+          <label className="flex cursor-pointer items-center gap-1">
+            <input
+              type="checkbox"
+              checked={showThinkingInChat}
+              onChange={(e) => setShowThinkingInChat(e.target.checked)}
+            />
+            Show thinking
+          </label>
+          <label className="flex cursor-pointer items-center gap-1">
+            <input
+              type="checkbox"
+              checked={showToolsInChat}
+              onChange={(e) => setShowToolsInChat(e.target.checked)}
+            />
+            Show tools
+          </label>
+        </div>
+      </div>
+
+      {/* Main Split Workspace */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-2">
+        {/* LEFT: Full Chat Inspector */}
+        <div className="flex min-h-0 flex-col border-r border-border/70">
+          <div className="flex items-center justify-between border-b border-border/60 bg-card/30 px-3 py-1.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              Full Chat Transcript (all thinking &amp; tool calls expanded)
+            </span>
+            {highlightedRange ? (
+              <button
+                type="button"
+                onClick={() => setHighlightedRange(null)}
+                className="text-[11px] text-sky-400 hover:underline"
+              >
+                Clear highlight (#{highlightedRange.from}–#{highlightedRange.to})
+              </button>
+            ) : null}
+          </div>
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+            {displayedChatItems.length === 0 ? (
+              <div className="py-12 text-center text-xs text-muted-foreground">
+                No items loaded for this thread yet.
+              </div>
+            ) : (
+              displayedChatItems.map((item) => {
+                const style = roleStyle(item.role);
+                const isSummarized = item.index < cursorIndex;
+                const isInNextChunk =
+                  item.index >= cursorIndex && item.index <= nextChunkEnd && cursorIndex < formattedItems.length;
+                const isHighlighted =
+                  highlightedRange !== null &&
+                  item.index >= highlightedRange.from &&
+                  item.index <= highlightedRange.to;
+
+                return (
+                  <div
+                    key={`${item.id}-${item.index}`}
+                    className={cn(
+                      "rounded-lg border p-2.5 text-xs transition-colors",
+                      style.bg,
+                      isHighlighted
+                        ? "border-sky-400 ring-1 ring-sky-400/50"
+                        : isSummarized
+                          ? "border-l-2 border-border/60 border-l-emerald-500/70"
+                          : isInNextChunk
+                            ? "border-l-2 border-sky-500/40 border-l-sky-400"
+                            : "border-border/50 opacity-75",
+                    )}
+                  >
+                    <div className="mb-1.5 flex items-center gap-2">
+                      <span className="font-mono text-[10px] text-muted-foreground">
+                        #{item.index}
+                      </span>
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                          style.badge,
+                        )}
+                      >
+                        {style.icon}
+                        {item.label}
+                      </span>
+                      {isSummarized ? (
+                        <span className="text-[10px] text-emerald-400">summarized</span>
+                      ) : isInNextChunk ? (
+                        <span className="text-[10px] text-sky-400">next chunk</span>
+                      ) : null}
+                      {!isSummarized && !isRunning ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleStepTo(item.index)}
+                          className="ml-auto rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-sky-500/50 hover:text-foreground"
+                        >
+                          Summarize to #{item.index}
+                        </button>
+                      ) : null}
+                    </div>
+                    <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-foreground/90">
+                      {item.body}
+                    </pre>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* RIGHT: Tree / Prompts / Critic Tabs */}
+        <div className="flex min-h-0 flex-col">
+          <div className="flex items-center gap-1 border-b border-border/60 bg-card/30 px-3 py-1.5">
+            <button
+              type="button"
+              onClick={() => setRightTab("tree")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
+                rightTab === "tree"
+                  ? "bg-accent text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <GitBranchIcon className="size-3.5" />
+              Tree &amp; Deltas ({tree.nodes.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("prompts")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
+                rightTab === "prompts"
+                  ? "bg-accent text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <SlidersHorizontalIcon className="size-3.5" />
+              Prompts &amp; Input
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab("critic")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors",
+                rightTab === "critic"
+                  ? "bg-accent text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <SparklesIcon className="size-3.5" />
+              Evaluator Chat ({criticMessages.length})
+            </button>
+          </div>
+
+          {/* TAB 1: TREE & DELTAS */}
+          {rightTab === "tree" ? (
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+              {/* Goal banner */}
+              <div className="rounded-lg border border-border/70 bg-card/60 px-3 py-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Overarching Goal
+                </div>
+                <div className="mt-1 text-sm font-medium text-foreground">
+                  {tree.goal || (
+                    <span className="italic text-muted-foreground">
+                      Not summarized yet — click “Step” or “Summarize to #N” on the left.
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Tree nodes */}
+              <div>
+                {rootNodes.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border/60 py-8 text-center text-xs text-muted-foreground">
+                    No tree nodes yet.
+                  </div>
+                ) : (
+                  rootNodes.map((node) => (
+                    <SummaryTreeBranch
+                      key={node.id}
+                      node={node}
+                      childrenByParent={childrenByParent}
+                      activeNodeId={tree.activeNodeId}
+                      depth={0}
+                      onSelectRange={(from, to) => setHighlightedRange({ from, to })}
+                    />
+                  ))
+                )}
+              </div>
+
+              {/* Delta history */}
+              {stepLogs.length > 0 ? (
+                <div className="border-t border-border/60 pt-3">
+                  <div className="mb-2 text-xs font-semibold text-muted-foreground">
+                    Delta History ({stepLogs.length} steps)
+                  </div>
+                  <div className="space-y-2">
+                    {[...stepLogs].reverse().map((log) => (
+                      <details
+                        key={log.step}
+                        className="rounded-lg border border-border/60 bg-card/40 p-2 text-xs"
+                      >
+                        <summary className="flex cursor-pointer items-center gap-2 font-medium">
+                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+                            Step {log.step}
+                          </span>
+                          <span className="font-mono text-[10px] text-muted-foreground">
+                            #{log.fromIndex}–#{log.toIndex}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">
+                            {log.error
+                              ? `Parse error: ${log.error}`
+                              : log.delta?.note || `${log.delta?.ops.length ?? 0} ops`}
+                          </span>
+                          <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                            <ClockIcon className="size-3" />
+                            {(log.durationMs / 1000).toFixed(1)}s
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              setInspectedStepIndex(log.step - 1);
+                              setRightTab("prompts");
+                            }}
+                            className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-sky-400 hover:bg-accent"
+                          >
+                            View prompt
+                          </button>
+                        </summary>
+                        <pre className="mt-2 max-h-56 overflow-auto rounded bg-background/80 p-2 font-mono text-[11px]">
+                          {log.delta ? JSON.stringify(log.delta, null, 2) : log.rawResponse}
+                        </pre>
+                      </details>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* TAB 2: PROMPTS & CONTEXT WINDOW */}
+          {rightTab === "prompts" ? (
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-xs">
+              <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border/70 bg-card/40 p-2.5">
+                <label className="flex items-center gap-1.5">
+                  <span className="text-muted-foreground">Recent context items:</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={30}
+                    value={recentContextCount}
+                    onChange={(e) => setRecentContextCount(Math.max(0, Number(e.target.value)))}
+                    className="h-6 w-14 rounded border border-border bg-background px-1.5 text-xs"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <span className="text-muted-foreground">Prune done after steps:</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={pruneDoneAfterSteps}
+                    onChange={(e) => setPruneDoneAfterSteps(Math.max(0, Number(e.target.value)))}
+                    className="h-6 w-14 rounded border border-border bg-background px-1.5 text-xs"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <span className="text-muted-foreground">Max chars/item:</span>
+                  <input
+                    type="number"
+                    min={200}
+                    max={20000}
+                    step={200}
+                    value={maxItemChars}
+                    onChange={(e) => setMaxItemChars(Math.max(200, Number(e.target.value)))}
+                    className="h-6 w-20 rounded border border-border bg-background px-1.5 text-xs"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={includeThinking}
+                    onChange={(e) => setIncludeThinking(e.target.checked)}
+                  />
+                  Feed thinking
+                </label>
+                <label className="flex cursor-pointer items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={includeTools}
+                    onChange={(e) => setIncludeTools(e.target.checked)}
+                  />
+                  Feed tools
+                </label>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="ml-auto"
+                  onClick={() => {
+                    setSystemPrompt(DEFAULT_SYSTEM_PROMPT);
+                    setStepPromptTemplate(DEFAULT_STEP_PROMPT_TEMPLATE);
+                  }}
+                >
+                  Reset prompts to default
+                </Button>
+              </div>
+
+              <div className="space-y-1">
+                <div className="font-medium text-muted-foreground">System Prompt</div>
+                <textarea
+                  value={systemPrompt}
+                  onChange={(e) => setSystemPrompt(e.target.value)}
+                  rows={8}
+                  className="w-full rounded-lg border border-border/70 bg-background p-2 font-mono text-[11px] leading-relaxed outline-none focus:border-sky-500/60"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <div className="font-medium text-muted-foreground">
+                  Step Prompt Template{" "}
+                  <span className="font-mono text-[10px]">
+                    ({"{{CURRENT_TREE}}"}, {"{{RECENT_CONTEXT}}"}, {"{{NEW_ITEMS}}"})
+                  </span>
+                </div>
+                <textarea
+                  value={stepPromptTemplate}
+                  onChange={(e) => setStepPromptTemplate(e.target.value)}
+                  rows={6}
+                  className="w-full rounded-lg border border-border/70 bg-background p-2 font-mono text-[11px] leading-relaxed outline-none focus:border-sky-500/60"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <div className="font-medium text-muted-foreground">
+                    {inspectedStep
+                      ? `Exact Prompt Sent for Step ${inspectedStep.step} (#${inspectedStep.fromIndex}–#${inspectedStep.toIndex})`
+                      : `Exact Prompt Preview for Next Step (#${cursorIndex}–#${Math.max(cursorIndex, nextChunkEnd)})`}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      ~
+                      {Math.round(
+                        (inspectedStep ? inspectedStep.prompt : previewNextPrompt).length / 4,
+                      ).toLocaleString()}{" "}
+                      tokens
+                    </span>
+                    {stepLogs.length > 0 ? (
+                      <select
+                        value={inspectedStepIndex === null ? "next" : String(inspectedStepIndex)}
+                        onChange={(e) =>
+                          setInspectedStepIndex(
+                            e.target.value === "next" ? null : Number(e.target.value),
+                          )
+                        }
+                        className="h-6 rounded border border-border bg-background px-1.5 text-[11px]"
+                      >
+                        <option value="next">Next step preview</option>
+                        {stepLogs.map((log, i) => (
+                          <option key={log.step} value={i}>
+                            Step {log.step} (#{log.fromIndex}–#{log.toIndex})
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
+                  </div>
+                </div>
+                <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/70 bg-muted/20 p-2.5 font-mono text-[11px] leading-relaxed">
+                  {inspectedStep ? inspectedStep.prompt : previewNextPrompt}
+                </pre>
+              </div>
+            </div>
+          ) : null}
+
+          {/* TAB 3: EVALUATOR / CRITIC CHAT */}
+          {rightTab === "critic" ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex flex-wrap items-center gap-2 border-b border-border/60 bg-card/30 px-3 py-2 text-xs">
+                <span className="text-muted-foreground">Evaluator model:</span>
+                <select
+                  value={criticModelKey}
+                  onChange={(e) => setCriticModelKey(e.target.value)}
+                  className="h-7 max-w-[240px] rounded border border-border/70 bg-background px-2 text-xs outline-none focus:border-sky-500/60"
+                >
+                  {modelOptions.map((opt) => (
+                    <option key={opt.key} value={opt.key}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <div className="ml-auto flex flex-wrap gap-1">
+                  {[
+                    "Did it summarize this correctly?",
+                    "What important details or subtasks did it miss?",
+                    "How should I improve the summarizer prompt?",
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      disabled={criticBusy || !criticModel}
+                      onClick={() => void handleSendCritic(preset)}
+                      className="rounded border border-border/70 bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:border-sky-500/50 hover:text-foreground disabled:opacity-50"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+                {criticMessages.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-muted-foreground">
+                    <MessageSquareIcon className="mx-auto mb-2 size-5 opacity-60" />
+                    Ask a smarter model to audit the generated summary tree against the full
+                    conversation transcript (0..{Math.max(0, cursorIndex - 1)}).
+                  </div>
+                ) : (
+                  criticMessages.map((msg, index) => (
+                    <div
+                      key={index}
+                      className={cn(
+                        "rounded-lg border p-3 text-xs",
+                        msg.role === "user"
+                          ? "ml-8 border-blue-500/30 bg-blue-500/[0.06]"
+                          : "mr-4 border-border/70 bg-card/60",
+                      )}
+                    >
+                      <div className="mb-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+                        <span className="font-semibold text-foreground">
+                          {msg.role === "user" ? "You" : msg.modelLabel ?? "Evaluator"}
+                        </span>
+                        {msg.durationMs !== undefined ? (
+                          <span>{(msg.durationMs / 1000).toFixed(1)}s</span>
+                        ) : null}
+                      </div>
+                      <div className="whitespace-pre-wrap leading-relaxed text-foreground/90">
+                        {msg.text}
+                      </div>
+                    </div>
+                  ))
+                )}
+                {criticBusy ? (
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                    Evaluating summary tree with {criticModel?.label}...
+                  </div>
+                ) : null}
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSendCritic(criticInput);
+                }}
+                className="flex items-center gap-2 border-t border-border/60 p-2.5"
+              >
+                <input
+                  type="text"
+                  value={criticInput}
+                  onChange={(e) => setCriticInput(e.target.value)}
+                  placeholder="Ask the evaluator model about the summary..."
+                  className="h-8 flex-1 rounded-md border border-border/70 bg-background px-2.5 text-xs outline-none focus:border-sky-500/60"
+                />
+                <Button type="submit" size="xs" disabled={criticBusy || !criticInput.trim() || !criticModel}>
+                  <SendIcon className="mr-1 size-3" />
+                  Ask
+                </Button>
+              </form>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

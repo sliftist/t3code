@@ -3847,6 +3847,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     : {}),
                 });
               }}
+              onOpenSummaryLab={() => {
+                if (isMobile) setOpenMobile(false);
+                void router.navigate({
+                  to: "/summary-lab",
+                  ...(isMainPaneCollapsed()
+                    ? {
+                        search: (prev) => ({ ...prev, main: undefined }),
+                      }
+                    : {}),
+                });
+              }}
             />
           </SidebarGroup>
         }

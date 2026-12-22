@@ -45,6 +45,7 @@ import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
 import * as NotesHttp from "./notes/http.ts";
 import * as PlansHttp from "./plans/http.ts";
+import * as SummaryLabHttp from "./summaryLab/http.ts";
 import {
   exemptLongUploadsFromRequestTimeout,
   guardHttpResponseWriteErrors,
@@ -1013,6 +1014,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     NotesHttp.layer,
     PlansHttp.layer,
+    SummaryLabHttp.layer,
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
