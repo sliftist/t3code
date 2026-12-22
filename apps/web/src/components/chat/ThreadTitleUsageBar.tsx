@@ -3,6 +3,7 @@ import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import {
   type EnvironmentId,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2ThreadProjection,
   type ProviderInstanceId,
   type ServerProviderUsageWindow,
   type UsageDay,
@@ -27,6 +28,7 @@ import {
 import {
   buildModelPricingMap,
   computeThreadTitleUsageStats,
+  countThreadCompactions,
   formatCompactPercent,
   formatCompactUsd,
   resolveWeeklyWindowStartMs,
@@ -117,6 +119,7 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
   providerInstanceId,
   model,
   providerTurns,
+  compactionHistory,
   sources,
 }: {
   readonly environmentId: EnvironmentId;
@@ -124,6 +127,7 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly model: string | null;
   readonly providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  readonly compactionHistory: OrchestrationV2ThreadProjection["compactionHistory"];
   readonly sources: ThreadDetailsUsageInput["sources"];
 }) {
   const gt = useGT();
@@ -212,7 +216,9 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
     providerWeeklySummary,
   });
 
-  if (!stats.hasActivity) return null;
+  const weeklyCompactions = countThreadCompactions(compactionHistory, stats.weeklyStartMs);
+  const recentCompactions = countThreadCompactions(compactionHistory, stats.recentStartMs);
+  if (!stats.hasActivity && !weeklyCompactions && !recentCompactions) return null;
 
   const weeklyWeightedText = formatContextWindowTokens(
     Math.round(stats.weekly.weightedTokens),
@@ -272,6 +278,18 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
           <span className="text-muted-foreground">
             {gt`Tokens (week): ${{ breakdown: tokenBreakdown }}`}
           </span>
+          {weeklyCompactions !== null ? (
+            <span className="text-muted-foreground">
+              {gt`Compactions (week): ${{ count: weeklyCompactions.toLocaleString(locale) }}`}
+            </span>
+          ) : null}
+          {recentCompactions !== null ? (
+            <span className="text-muted-foreground">
+              {stats.recentPeriodKind === "session"
+                ? gt`Compactions (this 5h period): ${{ count: recentCompactions.toLocaleString(locale) }}`
+                : gt`Compactions (today): ${{ count: recentCompactions.toLocaleString(locale) }}`}
+            </span>
+          ) : null}
           <span className="border-t border-border/60 pt-0.5 text-muted-foreground">
             {basisNote}
           </span>

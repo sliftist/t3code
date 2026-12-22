@@ -23779,5 +23779,8 @@
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição",
   "8077d6efcae6cf94": "Carregando issues",
-  "cd87cdd348f8dc82": "Não foi possível carregar as issues"
+  "cd87cdd348f8dc82": "Não foi possível carregar as issues",
+  "51c526ffebe8d3d5": ["Compactions (week): ", ["count"]],
+  "a374e73f5199dab8": ["Compactions (this 5h period): ", ["count"]],
+  "88deeab2310c00fe": ["Compactions (today): ", ["count"]]
 }

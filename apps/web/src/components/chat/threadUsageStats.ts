@@ -1,5 +1,6 @@
 import type {
   OrchestrationV2ProviderTurn,
+  OrchestrationV2ThreadProjection,
   ServerProvider,
   ServerProviderModelPricing,
   UsageBucket,
@@ -163,6 +164,14 @@ export function resolveRecentPeriodStartMs(input: {
     startMs: Math.max(input.weeklyStartMs, midnight.getTime()),
     kind: "today",
   };
+}
+
+export function countThreadCompactions(
+  history: OrchestrationV2ThreadProjection["compactionHistory"],
+  startMs: number,
+): number | null {
+  if (!history || startMs < history.sinceMs) return null;
+  return history.items.reduce((count, item) => count + (item.completedAtMs >= startMs ? 1 : 0), 0);
 }
 
 export function usageProviderKindForDriver(driver: string | undefined): UsageProviderKind | null {

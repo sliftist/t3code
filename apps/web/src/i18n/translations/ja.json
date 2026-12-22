@@ -22695,5 +22695,8 @@
   "1c62629150f90c20": "このオーナーのすべてのリポジトリ",
   "d474542c17ada902": "上書きを追加",
   "8077d6efcae6cf94": "Issue 一覧を読み込んでいます",
-  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした"
+  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした",
+  "51c526ffebe8d3d5": ["Compactions (week): ", ["count"]],
+  "a374e73f5199dab8": ["Compactions (this 5h period): ", ["count"]],
+  "88deeab2310c00fe": ["Compactions (today): ", ["count"]]
 }

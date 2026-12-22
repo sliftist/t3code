@@ -675,7 +675,7 @@ const inheritsForkConversation = ({
 
 export type ProjectionRecordField = Exclude<
   keyof OrchestrationV2ThreadProjection,
-  "thread" | "updatedAt" | "visibleTurnItems"
+  "thread" | "updatedAt" | "visibleTurnItems" | "compactionHistory"
 >;
 export type ProjectionRecords<K extends ProjectionRecordField> = Pick<
   OrchestrationV2ThreadProjection,
@@ -9775,6 +9775,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
     );
 
+    const readCompactionHistory = Effect.fn("ProjectionStore.readCompactionHistory")(function* (
+      threadId: ThreadId,
+    ) {
+      // Round the weekly lookback to a day so an unchanged snapshot keeps its ETag.
+      const since = DateTime.startOf(DateTime.subtract(yield* DateTime.now, { days: 8 }), "day");
+      const sinceMs = DateTime.toEpochMillis(since);
+      const compactions = yield* sql<{
+        readonly id: string;
+        readonly completed_at: string;
+      }>`
+        SELECT turn_item_id AS id,
+          COALESCE(json_extract(payload_json, '$.completedAt'), updated_at) AS completed_at
+        FROM orchestration_v2_projection_turn_items
+          INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+        WHERE thread_id = ${threadId} AND type = 'compaction' AND status = 'completed'
+          AND updated_at >= ${DateTime.formatIso(since)}
+      `;
+      return {
+        sinceMs,
+        items: compactions.flatMap(({ id, completed_at }) => {
+          const completedAtMs = Date.parse(completed_at);
+          return completedAtMs >= sinceMs ? [{ id: TurnItemId.make(id), completedAtMs }] : [];
+        }),
+      };
+    });
+
     const getThreadSnapshot: ProjectionStoreV2Shape["getThreadSnapshot"] = (threadId) =>
       sql
         .withTransaction(
@@ -9793,7 +9819,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             return {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
-              projection,
+              projection: {
+                ...projection,
+                compactionHistory: yield* readCompactionHistory(threadId),
+              },
             };
           }),
         )
@@ -11960,6 +11989,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
             const detachedPrompt = yield* readDetachedPrompt(threadId, projection, options);
+            const compactionHistory = yield* readCompactionHistory(threadId);
             // Pending requests outlive their turn's window; clients read their prompt from the card.
             const retainedIds = new Set(projection.turnItems.map((item) => item.id));
             const pendingCards = (yield* decodeRows(
@@ -11997,7 +12027,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             return {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
-              projection: windowProjection,
+              projection: { ...windowProjection, compactionHistory },
               ...(detachedPrompt === undefined ? {} : { detachedPrompt }),
             };
           }),

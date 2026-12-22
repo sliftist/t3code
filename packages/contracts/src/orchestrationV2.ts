@@ -2666,6 +2666,12 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
   providerSessions: Schema.Array(OrchestrationV2ProviderSession),
   providerThreads: Schema.Array(OrchestrationV2ProviderThread),
   providerTurns: Schema.Array(OrchestrationV2ProviderTurn),
+  compactionHistory: Schema.optionalKey(
+    Schema.Struct({
+      sinceMs: Schema.Int,
+      items: Schema.Array(Schema.Struct({ id: TurnItemId, completedAtMs: Schema.Int })),
+    }),
+  ),
   runtimeRequests: Schema.Array(OrchestrationV2RuntimeRequest),
   messages: Schema.Array(OrchestrationV2ConversationMessage),
   plans: Schema.Array(OrchestrationV2PlanArtifact),

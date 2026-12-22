@@ -22126,5 +22126,8 @@
   "1c62629150f90c20": "此所有者的所有仓库",
   "d474542c17ada902": "添加覆盖",
   "8077d6efcae6cf94": "正在加载 issues",
-  "cd87cdd348f8dc82": "无法加载 issues"
+  "cd87cdd348f8dc82": "无法加载 issues",
+  "51c526ffebe8d3d5": ["Compactions (week): ", ["count"]],
+  "a374e73f5199dab8": ["Compactions (this 5h period): ", ["count"]],
+  "88deeab2310c00fe": ["Compactions (today): ", ["count"]]
 }

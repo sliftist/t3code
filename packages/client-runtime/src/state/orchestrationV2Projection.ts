@@ -13,7 +13,7 @@ import type {
   PlanId,
   TurnItemId,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import {
   restoreSubagentBodies,
   restoreTurnItemBodies,
@@ -480,6 +480,23 @@ export function applyOrchestrationV2ProjectionEvent(
     case "plan.updated":
       return { ...base, plans: upsertEntity(base.plans, event.payload) };
     case "turn-item.updated": {
+      const { compactionHistory } = base;
+      const compaction = event.payload;
+      const withCompactionHistory =
+        compactionHistory && compaction.type === "compaction" && compaction.status === "completed"
+          ? {
+              ...base,
+              compactionHistory: {
+                ...compactionHistory,
+                items: upsertEntity(compactionHistory.items, {
+                  id: compaction.id,
+                  completedAtMs: DateTime.toEpochMillis(
+                    compaction.completedAt ?? compaction.updatedAt,
+                  ),
+                }),
+              },
+            }
+          : null;
       let payload = restoreTurnItemBodies(event.payload, latestBodies(projection));
       // Streamed updates land on the newest items, so search from the end.
       let itemIndex = projection.turnItems.length - 1;
@@ -505,13 +522,13 @@ export function applyOrchestrationV2ProjectionEvent(
         itemIndex === -1 &&
         shouldDropMissingPartialTurnItem(projection, payload, latestLocalTurnOrdinal)
       ) {
-        return projection;
+        return withCompactionHistory ?? projection;
       }
       const turnItems =
         itemIndex === -1
           ? [...projection.turnItems, payload]
           : replaceProjectionArrayItem(projection.turnItems, itemIndex, payload);
-      const next = { ...base, turnItems };
+      const next = { ...(withCompactionHistory ?? base), turnItems };
       // Only interrupt requests can change another item's visibility. Streaming
       // text/tool updates must not recheck every row against every run.
       const visible =

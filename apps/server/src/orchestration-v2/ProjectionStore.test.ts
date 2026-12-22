@@ -4318,6 +4318,55 @@ it.effect("SQL snapshot windows keep cards for requests still pending", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("snapshot usage includes completed compactions outside the transcript window", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("compaction-usage");
+    const now = yield* DateTime.now;
+    const old = DateTime.subtract(now, { days: 10 });
+    const compactionId = TurnItemId.make("item:compaction-usage:completed");
+    for (const [id, ordinal, status, at] of [
+      [TurnItemId.make("item:compaction-usage:old"), 2, "completed", old],
+      [compactionId, 3, "completed", now],
+      [TurnItemId.make("item:compaction-usage:failed"), 4, "failed", now],
+    ] as const) {
+      yield* store.apply({
+        id: EventId.make(`event:${id}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: at,
+        payload: {
+          id,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status,
+          title: null,
+          startedAt: at,
+          completedAt: at,
+          updatedAt: at,
+          type: "compaction",
+          driver,
+        },
+      });
+    }
+    const snapshot = yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 1 });
+    assert.notInclude(
+      snapshot.projection.turnItems.map((item) => item.id),
+      compactionId,
+    );
+    const bounded = buildBoundedThreadStreamSnapshot(snapshot);
+    assert.deepEqual(bounded.projection.compactionHistory?.items, [
+      { id: compactionId, completedAtMs: DateTime.toEpochMillis(now) },
+    ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing the wire", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

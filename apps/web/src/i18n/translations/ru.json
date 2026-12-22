@@ -25315,5 +25315,8 @@
   "1c62629150f90c20": "Все репозитории этого владельца",
   "d474542c17ada902": "Добавить переопределение",
   "8077d6efcae6cf94": "Загрузка issues",
-  "cd87cdd348f8dc82": "Не удалось загрузить issues"
+  "cd87cdd348f8dc82": "Не удалось загрузить issues",
+  "51c526ffebe8d3d5": ["Compactions (week): ", ["count"]],
+  "a374e73f5199dab8": ["Compactions (this 5h period): ", ["count"]],
+  "88deeab2310c00fe": ["Compactions (today): ", ["count"]]
 }

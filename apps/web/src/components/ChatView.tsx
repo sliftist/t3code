@@ -4258,6 +4258,7 @@ export default function ChatView(props: ChatViewProps) {
                 providerInstanceId={activeProviderInstanceId}
                 model={activeUsageModel}
                 providerTurns={serverProjection?.providerTurns ?? EMPTY_PROVIDER_TURNS}
+                compactionHistory={serverProjection?.compactionHistory}
                 sources={serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES}
               />
             ) : null}

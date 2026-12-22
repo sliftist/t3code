@@ -23878,5 +23878,8 @@
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
   "d474542c17ada902": "Ajouter un remplacement",
   "8077d6efcae6cf94": "Chargement des tickets",
-  "cd87cdd348f8dc82": "Impossible de charger les tickets"
+  "cd87cdd348f8dc82": "Impossible de charger les tickets",
+  "51c526ffebe8d3d5": ["Compactions (week): ", ["count"]],
+  "a374e73f5199dab8": ["Compactions (this 5h period): ", ["count"]],
+  "88deeab2310c00fe": ["Compactions (today): ", ["count"]]
 }
