@@ -23,7 +23,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useDiffPanelStore } from "../../diffPanelStore";
-import { type ThreadPanelPresentation } from "../../rightPanelLayout";
+import { type ThreadPanelPane, type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
   selectSelectedRightPanelSurface,
   selectThreadPanelOpen,
@@ -61,6 +61,7 @@ interface RightPanelActionsInput {
   readonly serverSettings: ServerSettings | null;
   readonly pullRequestPanelTarget: ReturnType<typeof threadPullRequestPanelTarget> | null;
   readonly threadPanelPresentation: ThreadPanelPresentation;
+  readonly threadPanelPane: ThreadPanelPane;
   readonly isServerThread: boolean;
   /** A side chat pane; the main view already answers preview bus actions. */
   readonly embedded: boolean;
@@ -103,6 +104,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     serverSettings,
     pullRequestPanelTarget,
     threadPanelPresentation,
+    threadPanelPane,
     isServerThread,
     embedded,
     diffAvailable,
@@ -304,7 +306,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       else if (view.document.activeElement?.closest('[data-workspace-area="details"]'))
         requestWorkspaceContentFocus(view.document);
     }
-    store.toggleThreadPanel(activeThreadRef, threadPanelPresentation);
+    store.toggleThreadPanel(activeThreadRef, threadPanelPresentation, threadPanelPane);
   };
   const toggleThreadPanelStable = useStableCallback(toggleThreadPanel);
   const toggleRightPanelMaximized = () => {

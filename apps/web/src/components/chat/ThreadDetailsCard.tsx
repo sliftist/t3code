@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ThreadPanelPane } from "../../rightPanelLayout";
 import { ScrollArea } from "../ui/scroll-area";
 import { cn } from "../../lib/utils";
 import { Popover, PopoverPopup, PopoverCreateHandle } from "../ui/popover";
@@ -23,6 +24,7 @@ import { useOwnerWindow } from "../../lib/ownerWindow";
 
 export function ThreadDetailsCard({
   threadRef,
+  pane = "main",
   anchor,
   handle,
   contentKey,
@@ -30,6 +32,7 @@ export function ThreadDetailsCard({
   children,
 }: {
   threadRef: ScopedThreadRef;
+  pane?: ThreadPanelPane;
   anchor: RefObject<Element | null>;
   handle: ReturnType<typeof PopoverCreateHandle>;
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
@@ -49,7 +52,7 @@ export function ThreadDetailsCard({
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
   const popoverOpen = useRightPanelStore((state) =>
-    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "popover"),
+    selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "popover", pane),
   );
   const measurementKey = `${threadRef.environmentId}:${threadRef.threadId}:${preferredPlacement?.width ?? "popup"}:${contentKey}`;
   const [measurements, setMeasurements] = useState({
@@ -71,9 +74,9 @@ export function ThreadDetailsCard({
   useLayoutEffect(() => {
     if (mode !== "inline" || !popoverOpen) return;
     const panels = useRightPanelStore.getState();
-    panels.setThreadPanelOpen(threadRef, "popover", false);
+    panels.setThreadPanelOpen(threadRef, "popover", false, pane);
     panels.setThreadPanelOpen(threadRef, "inline", true);
-  }, [mode, popoverOpen, threadRef]);
+  }, [mode, pane, popoverOpen, threadRef]);
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
   const { environmentId, threadId } = threadRef;
   // Re-measures when the density or measurement key changes, so each density's
@@ -161,7 +164,7 @@ export function ThreadDetailsCard({
           details.cancel();
           return;
         }
-        useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", open);
+        useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", open, pane);
       }}
     >
       {placement && inlineOpen ? (

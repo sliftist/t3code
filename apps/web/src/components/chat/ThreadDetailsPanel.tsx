@@ -18,6 +18,7 @@ import GitActionsControl from "../GitActionsControl";
 import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
+import type { ThreadPanelPane } from "../../rightPanelLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { NewPinnedThreadRow } from "./NewPinnedThreadRow";
 import { OpenInPicker } from "./OpenInPicker";
@@ -74,6 +75,7 @@ interface ThreadDetailsPanelProps extends Pick<
   ComponentProps<typeof ThreadDetailsCard>,
   "anchor" | "handle"
 > {
+  pane: ThreadPanelPane;
   forceNewWorktree?: boolean;
   environmentId: EnvironmentId;
   threadId: ThreadId;
@@ -201,6 +203,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     <>
       <ThreadDetailsCard
         threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
+        pane={props.pane}
         anchor={props.anchor}
         handle={props.handle}
         contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
