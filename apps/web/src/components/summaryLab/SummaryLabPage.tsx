@@ -1589,41 +1589,6 @@ export function SummaryLabPage() {
           ) : null}
           {runError ? <span className="text-red-400">{runError}</span> : null}
         </div>
-        <div className="flex items-center gap-3">
-          <label
-            className="flex cursor-pointer items-center gap-1"
-            title="Show each user message with all subsequent thinking, tools, and replies collapsed underneath it"
-          >
-            <input
-              type="checkbox"
-              checked={groupByUser}
-              onChange={(e) => setGroupByUser(e.target.checked)}
-            />
-            Collapse under user
-          </label>
-          <label
-            className="flex cursor-pointer items-center gap-1"
-            title="Show or hide thinking/reasoning blocks in the left transcript pane"
-          >
-            <input
-              type="checkbox"
-              checked={showThinkingInChat}
-              onChange={(e) => setShowThinkingInChat(e.target.checked)}
-            />
-            Show thinking
-          </label>
-          <label
-            className="flex cursor-pointer items-center gap-1"
-            title="Show or hide tool call / command / file change blocks in the left transcript pane"
-          >
-            <input
-              type="checkbox"
-              checked={showToolsInChat}
-              onChange={(e) => setShowToolsInChat(e.target.checked)}
-            />
-            Show tools
-          </label>
-        </div>
       </div>
 
       {/* Main Split Workspace */}
@@ -1701,6 +1666,41 @@ export function SummaryLabPage() {
                 Run ({activeWindowItems.length > 0 ? formatCompactTokens(activeWindowStats.promptChars) : "0"})
               </Button>
             )}
+            <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-muted-foreground">
+              <label
+                className="flex cursor-pointer items-center gap-1"
+                title="Show each user message with all subsequent thinking, tools, and replies collapsed underneath it"
+              >
+                <input
+                  type="checkbox"
+                  checked={groupByUser}
+                  onChange={(e) => setGroupByUser(e.target.checked)}
+                />
+                Collapse under user
+              </label>
+              <label
+                className="flex cursor-pointer items-center gap-1"
+                title="Show or hide thinking/reasoning blocks in this transcript pane"
+              >
+                <input
+                  type="checkbox"
+                  checked={showThinkingInChat}
+                  onChange={(e) => setShowThinkingInChat(e.target.checked)}
+                />
+                Thinking
+              </label>
+              <label
+                className="flex cursor-pointer items-center gap-1"
+                title="Show or hide tool call / command / file change blocks in this transcript pane"
+              >
+                <input
+                  type="checkbox"
+                  checked={showToolsInChat}
+                  onChange={(e) => setShowToolsInChat(e.target.checked)}
+                />
+                Tools
+              </label>
+            </div>
             <div className="ml-auto flex flex-wrap items-center gap-1">
               <button
                 type="button"
