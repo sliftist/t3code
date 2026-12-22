@@ -1832,6 +1832,16 @@ function codexMcpServerNames(config: {
   };
 }
 
+/** What a thread's config, from `codexThreadRuntimeParams`, signs in to T3's own server with. */
+function codexT3McpAuthorization(
+  config: Readonly<Record<string, Schema.Json>>,
+): string | undefined {
+  const server = config[`mcp_servers.${CODEX_T3_MCP_SERVER}`] as
+    | { readonly http_headers: { readonly Authorization: string } }
+    | undefined;
+  return server?.http_headers.Authorization;
+}
+
 function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
@@ -2719,7 +2729,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
+          {
+            servers: ReadonlySet<string>;
+            backgroundCompaction: boolean;
+            /** What the thread signs in to T3's own MCP server with. */
+            t3McpAuthorization: string | undefined;
+          }
         >();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
@@ -2727,14 +2742,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           id: string,
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
-          hasT3Mcp: boolean,
+          t3McpAuthorization: string | undefined,
         ) => {
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
-            hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
+            t3McpAuthorization:
+              previous === undefined ? t3McpAuthorization : previous.t3McpAuthorization,
           });
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
@@ -7329,7 +7345,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const server = payload.serverName;
             const projectApproval: CodexMcpToolApproval | undefined =
               ownRequest === undefined &&
-              loadedConfig.get(payload.threadId)?.hasT3Mcp === true &&
+              loadedConfig.get(payload.threadId)?.t3McpAuthorization !== undefined &&
               (server === CODEX_T3_MCP_SERVER || server === CODEX_T3_DIRECT_MCP_SERVER) &&
               tool !== undefined &&
               resolveT3McpToolId(tool) === tool
@@ -8982,7 +8998,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                   mcpServerNames,
                   Object.hasOwn(params.config, "features.async_compaction"),
-                  Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
+                  codexT3McpAuthorization(params.config),
                 );
               }),
             ),
@@ -9078,9 +9094,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
               (pinned.backgroundCompaction !== asyncCompaction ||
+                // The thread ran on another provider meanwhile, which ended this credential.
+                (mcpSession !== undefined &&
+                  pinned.t3McpAuthorization !== undefined &&
+                  pinned.t3McpAuthorization !== mcpSession.authorizationHeader) ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
-              // Only a fresh load drops the removed server's override or changes async compaction.
+              // Only a fresh load drops the removed server's override, changes async compaction
+              // or signs in to T3's own server anew.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);
@@ -9770,7 +9791,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           response.thread.id,
                           mcpServerNames,
                           backgroundCompaction,
-                          mcpSession !== undefined,
+                          mcpSession?.authorizationHeader,
                         );
                       }),
                     ),
@@ -11258,7 +11279,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 response.thread.id,
                 mcpServerNames,
                 forkBackgroundCompaction,
-                mcpSession !== undefined,
+                mcpSession?.authorizationHeader,
               );
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {

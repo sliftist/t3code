@@ -2183,6 +2183,64 @@ it.effect("ProviderSessionManagerV2 honors a project browser-access opt-out", ()
   }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 issues its own MCP credential to a thread that comes back",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-comes-back");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const resolveCurrent = Effect.gen(function* () {
+          const session = yield* mcpSessions.read(threadId);
+          return yield* registry.resolve(session!.authorizationHeader.replace(/^Bearer\s+/, ""));
+        });
+
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* open;
+        const first = yield* mcpSessions.read(threadId);
+
+        // Opening again on the same provider keeps the credential its process holds.
+        yield* open;
+        assert.equal(
+          (yield* mcpSessions.read(threadId))?.providerSessionId,
+          first?.providerSessionId,
+        );
+
+        // The thread runs on another provider, whose session takes the credential over.
+        const other = ProviderInstanceId.make("claudeAgent");
+        yield* registry.revokeThread(threadId);
+        const taken = yield* registry.issue({ threadId, providerInstanceId: other });
+        yield* mcpSessions.set(taken.config);
+        assert.equal((yield* resolveCurrent)?.thread.providerInstanceId, other);
+
+        yield* open;
+        assert.equal((yield* resolveCurrent)?.thread.providerInstanceId, modelSelection.instanceId);
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+
+        const returned = yield* mcpSessions.read(threadId);
+        yield* manager.close(providerSessionId);
+        assert.isUndefined(
+          yield* registry.resolve(returned!.authorizationHeader.replace(/^Bearer\s+/, "")),
+        );
+      });
+
+      yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000 })));
+    }),
+);
+
 it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP credential", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

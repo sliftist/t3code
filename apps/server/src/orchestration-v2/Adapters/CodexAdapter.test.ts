@@ -3488,6 +3488,56 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("reloads a thread whose T3 credential was replaced while another provider ran", () =>
+    Effect.gen(function* () {
+      const scenario = "replaced-t3-credential";
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const issue = (credential: string) =>
+        sessions.set({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make(`thread-${scenario}`),
+          providerSessionId: credential,
+          providerInstanceId: CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: `Bearer ${credential}`,
+          browserToolsAvailable: true,
+        });
+      yield* issue("first");
+      const { thread, controller } = yield* openCodexHarness({
+        scenario,
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method === "config/read") return Effect.succeed({ config: {}, origins: {} });
+            if (method === "thread/unsubscribe") return Effect.succeed({ status: "notLoaded" });
+            if (method === "thread/resume") {
+              const threadId = (params as { readonly threadId: string }).threadId;
+              return Effect.succeed({ thread: { id: threadId, updatedAt: 1_782_622_450 } });
+            }
+            return fallback();
+          },
+        },
+      });
+      const reloads = () =>
+        controller
+          .requests()
+          .filter((request) => ["thread/unsubscribe", "thread/resume"].includes(request.method));
+      yield* thread.turn("work");
+      yield* thread.turn("more work");
+      assert.isEmpty(reloads());
+
+      yield* issue("second");
+      yield* thread.turn("back on Codex");
+      assert.deepEqual(
+        reloads().map((request) => request.method),
+        ["thread/unsubscribe", "thread/resume"],
+      );
+      assert.include(JSON.stringify(reloads().at(-1)), "Bearer second");
+
+      yield* thread.turn("and on");
+      assert.lengthOf(reloads(), 2);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("reports a thread another Codex client is writing to as in use", () =>
     Effect.gen(function* () {
       const { thread, nativeThreadId } = yield* openCodexHarness({

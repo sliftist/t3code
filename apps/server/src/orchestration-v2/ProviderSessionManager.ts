@@ -2293,7 +2293,17 @@ export const layerWithOptions = (
               Effect.tap((runtime) => Effect.sync(() => (attachedTo = runtime))),
               Effect.uninterruptible,
             );
-            if (attached !== undefined) {
+            // A thread has one credential, which names the provider it was issued to. One that ran
+            // on another provider meanwhile comes back to this session with that provider's, and
+            // every change through T3's tools is refused with it.
+            const lostCredential =
+              attached === undefined &&
+              (yield* Ref.get(sessions))
+                .get(sessionKey(input.providerSessionId))
+                ?.attachedThreadIds.has(input.threadId) === true &&
+              (yield* mcpSessions.read(input.threadId))?.providerInstanceId !==
+                input.providerInstanceId;
+            if (attached !== undefined || lostCredential) {
               const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
               preparedForCleanup = prepared;
               if (prepared.mcpCredentialId !== undefined) {
@@ -2315,6 +2325,8 @@ export const layerWithOptions = (
                   yield* mcpGateway.value.revokeCredential(mcpCredentialId);
                 }
               }
+            }
+            if (attached !== undefined) {
               const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
               if (entry !== undefined) {
                 yield* withActivityError(
