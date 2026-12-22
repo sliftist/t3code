@@ -88,6 +88,7 @@ interface StepLogEntry {
   readonly error: string | null;
   readonly durationMs: number;
   readonly itemCount?: number;
+  readonly userInputCount?: number;
   readonly itemTokens?: number;
   readonly inputTokens?: number;
   readonly outputTokens?: number;
@@ -1146,6 +1147,7 @@ export function SummaryLabPage() {
         ? applySummaryDelta(tree, parsed.delta, { fromIndex: fromPos, toIndex: toPos })
         : tree;
       const itemCount = activeWindowItems.length;
+      const userInputCount = activeWindowUserCount;
       const itemTokens = estimateTokensFromChars(activeWindowStats.newChars);
       const inputTokens = estimateTokensFromChars(prompt.length);
       const outputTokens = estimateTokensFromChars(result.text.length);
@@ -1161,6 +1163,7 @@ export function SummaryLabPage() {
         error: parsed.error,
         durationMs: result.durationMs,
         itemCount,
+        userInputCount,
         itemTokens,
         inputTokens,
         outputTokens,
@@ -1300,8 +1303,18 @@ export function SummaryLabPage() {
     return { newChars, promptChars: previewNextPrompt.length };
   }, [activeWindowItems, includeThinking, includeTools, maxItemChars, previewNextPrompt]);
 
+  const totalLoadedUserCount = useMemo(
+    () => formattedItems.filter((item) => item.role === "user").length,
+    [formattedItems],
+  );
+  const activeWindowUserCount = useMemo(
+    () => activeWindowItems.filter((item) => item.role === "user").length,
+    [activeWindowItems],
+  );
+
   const runTotals = useMemo(() => {
     let totalItems = 0;
+    let totalUserInputs = 0;
     let totalItemTokens = 0;
     let totalIn = 0;
     let totalOut = 0;
@@ -1314,6 +1327,14 @@ export function SummaryLabPage() {
       } else {
         totalItems += formattedItems.filter(
           (item) => item.position >= log.fromIndex && item.position <= log.toIndex,
+        ).length;
+      }
+      if (typeof log.userInputCount === "number") {
+        totalUserInputs += log.userInputCount;
+      } else {
+        totalUserInputs += formattedItems.filter(
+          (item) =>
+            item.role === "user" && item.position >= log.fromIndex && item.position <= log.toIndex,
         ).length;
       }
       if (typeof log.itemTokens === "number") {
@@ -1336,6 +1357,7 @@ export function SummaryLabPage() {
     }
     return {
       totalItems,
+      totalUserInputs,
       totalItemTokens,
       totalIn,
       totalOut,
@@ -1433,7 +1455,8 @@ export function SummaryLabPage() {
               #{firstLoadedPos}–#{lastLoadedPos}
             </strong>{" "}
             ({formattedItems.length.toLocaleString()}
-            {unloadedOlderCount > 0 ? ` / ${totalVisibleInThread.toLocaleString()}` : ""})
+            {unloadedOlderCount > 0 ? ` / ${totalVisibleInThread.toLocaleString()}` : ""} items,{" "}
+            {totalLoadedUserCount.toLocaleString()} user)
           </span>
           {loadedTimeSpan.earliest !== null && loadedTimeSpan.latest !== null ? (
             <span
@@ -1527,7 +1550,8 @@ export function SummaryLabPage() {
               />
             </label>
             <span className="font-mono text-[11px] text-muted-foreground">
-              {activeWindowItems.length} items ({formatCompactTokens(activeWindowStats.newChars)})
+              {activeWindowItems.length} items ({activeWindowUserCount} user ·{" "}
+              {formatCompactTokens(activeWindowStats.newChars)})
             </span>
             {isRunning ? (
               <Button
@@ -1746,9 +1770,10 @@ export function SummaryLabPage() {
                     Items input:{" "}
                     <strong className="font-mono text-foreground">
                       {runTotals.totalItems.toLocaleString()}
-                    </strong>
+                    </strong>{" "}
+                    (<strong className="font-mono text-blue-300">{runTotals.totalUserInputs.toLocaleString()} user</strong>)
                     {summarizedRange
-                      ? ` (#${summarizedRange.fromPos}–#${summarizedRange.toPos})`
+                      ? ` · #${summarizedRange.fromPos}–#${summarizedRange.toPos}`
                       : ""}
                   </span>
                   <span title="Estimated tokens of the conversation items fed into the summarizer">
@@ -1828,9 +1853,16 @@ export function SummaryLabPage() {
               ) : (
                 <>
                   {/* Cumulative run totals */}
-                  <div className="flex flex-wrap items-center gap-4 rounded-lg border border-border/70 bg-card/50 px-3 py-2 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-4 border border-border/70 bg-card/50 px-3 py-2 text-[11px]">
                     <span>
                       Runs: <strong className="text-foreground">{stepLogs.length}</strong>
+                    </span>
+                    <span>
+                      Items:{" "}
+                      <strong className="font-mono text-foreground">
+                        {runTotals.totalItems.toLocaleString()}
+                      </strong>{" "}
+                      (<strong className="font-mono text-blue-300">{runTotals.totalUserInputs.toLocaleString()} user</strong>)
                     </span>
                     <span>
                       Input:{" "}
@@ -1863,6 +1895,19 @@ export function SummaryLabPage() {
                       const inTok = log.inputTokens ?? estimateTokensFromChars(log.prompt.length);
                       const outTok =
                         log.outputTokens ?? estimateTokensFromChars(log.rawResponse.length);
+                      const logItemCount =
+                        log.itemCount ??
+                        formattedItems.filter(
+                          (item) => item.position >= log.fromIndex && item.position <= log.toIndex,
+                        ).length;
+                      const logUserCount =
+                        log.userInputCount ??
+                        formattedItems.filter(
+                          (item) =>
+                            item.role === "user" &&
+                            item.position >= log.fromIndex &&
+                            item.position <= log.toIndex,
+                        ).length;
                       return (
                         <div
                           key={log.step}
@@ -1883,6 +1928,9 @@ export function SummaryLabPage() {
                             >
                               #{log.fromIndex}–#{log.toIndex}
                             </button>
+                            <span className="font-mono text-[10px] text-muted-foreground">
+                              {logItemCount} items ({logUserCount} user)
+                            </span>
                             <span className="text-[10px] text-muted-foreground">
                               {log.modelLabel}
                             </span>
