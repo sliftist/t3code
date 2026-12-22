@@ -65,6 +65,12 @@ The most common defect in this repo is a change that works on the path you teste
 - **Languages.** Translate user-facing copy in `apps/{web,mobile}/src/i18n/translations` (`vp run i18n:generate` / `vp run i18n:check`) and `apps/marketing/src/i18n`. See [14_i18n.md](docs/internals/14_i18n.md).
 - **Docs.** Check whether the change makes existing guidance inaccurate. Follow [Documentation](#documentation).
 
+## Local T3 Code workflow on the 4090 host
+
+- The running T3 Code checkout on `10.0.0.50` is `/root/t3code`. For routine local changes, check its Git status, edit and test there, then commit and push from that checkout.
+- Use a separate checkout only when explicitly requested or required by a specific task. For routine edits, skip the push-then-pull deployment cycle. If the live branch has diverged or a push is rejected because the remote advanced, identify the incoming commits and ask before integrating them into the live checkout.
+- Get explicit approval before any write or Git operation in the live checkout that would restart T3 Code. Vite hot-reloads frontend-only changes. The backend dev watcher restarts the process when watched source or package files change, including tests under a watched `src` directory. Check `apps/server/scripts/dev.ts` when unsure whether a path is watched.
+
 ## Dev servers and test data
 
 See [00_development.md](docs/operations/00_development.md) for setup, ports, seeding (`vp run migrate-dev-db`), and [reusable dev auth](docs/operations/00_development.md#reusable-dev-credential). Agent-specific rules:
