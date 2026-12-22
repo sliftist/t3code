@@ -33,6 +33,17 @@ describe("reduceCommandPaletteUiState", () => {
       openIntent: { kind: "add-project" },
       session: 3,
     });
+    const environmentId = EnvironmentId.make("focused-chat");
+    state = reduceCommandPaletteUiState(state, {
+      _tag: "OpenAddProject",
+      environmentId,
+      browse: true,
+    });
+    expect(state).toMatchObject({
+      mode: "command",
+      openIntent: { kind: "add-project", environmentId, browse: true },
+      session: 4,
+    });
   });
 });
 

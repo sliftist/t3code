@@ -1,7 +1,12 @@
-import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type KeybindingCommand,
+  type ResolvedKeybindingsConfig,
+} from "@t3tools/contracts";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { useEffect, useEffectEvent, useRef } from "react";
-import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { isCommandPaletteOpen, openCommandPalette } from "../../commandPaletteBus";
+import { isCommandPaletteMounted } from "../../commandPaletteStore";
 import {
   findStepFromShortcut,
   isUseSelectionForFindShortcut,
@@ -118,6 +123,39 @@ function selectedThreadFindQuery(doc: Document, threadKey: string): string {
   return normalizeThreadSearchQuery(selection.toString().replace(/[\r\n]+/g, " "));
 }
 
+function openFocusedChatProjectPicker(event: KeyboardEvent, view: Window): boolean {
+  if (
+    view !== window ||
+    !isCommandPaletteMounted() ||
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    !event.ctrlKey ||
+    event.altKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    (event.key.toLowerCase() !== "p" && event.key !== "Enter") ||
+    !isElementOfAnyWindow(event.target) ||
+    view.document.querySelector(OPEN_LAYER) !== null ||
+    getTerminalFocusOwner(view.document) !== null
+  )
+    return false;
+  const environmentId = event.target
+    .closest("[data-chat-environment-id]")
+    ?.getAttribute("data-chat-environment-id");
+  if (!environmentId) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) {
+    openCommandPalette({
+      open: "add-project",
+      browse: true,
+      environmentId: EnvironmentId.make(environmentId),
+    });
+  }
+  return true;
+}
+
 interface ChatShortcutsInput {
   readonly enabled: boolean;
   /**
@@ -221,6 +259,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       return;
     }
     if (!input.enabled || isCommandPaletteOpen(view)) return;
+    if (openFocusedChatProjectPicker(event, view)) return;
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
     if (!inSideChatPane && handleFindShortcut(event)) return;
     const terminalFocusOwner = getTerminalFocusOwner(doc);
@@ -319,6 +358,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
     if (event.defaultPrevented || isCommandPaletteOpen(view)) return;
     if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
+    if (openFocusedChatProjectPicker(event, view)) return;
     if (handleFindShortcut(event)) return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       matchCommand: (candidate) =>

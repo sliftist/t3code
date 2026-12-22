@@ -17,6 +17,7 @@ import {
   compileResolvedKeybindingsConfig,
   DEFAULT_RESOLVED_KEYBINDINGS,
 } from "@t3tools/shared/keybindings";
+import { useCommandPaletteMount, useCommandPaletteStore } from "~/commandPaletteStore";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { isElementOfAnyWindow, OwnerWindowContext } from "~/lib/ownerWindow";
 import { isPreviewFocused } from "~/lib/previewFocus";
@@ -152,6 +153,41 @@ function Chat(props: {
 
 // router: false because the chat shortcuts and the launcher stand-in never navigate.
 const options = { router: false } as const;
+
+function ProjectShortcutFixture() {
+  useCommandPaletteMount();
+  return (
+    <>
+      <Chat composerKeys={[]} />
+      <button type="button" data-chat-environment-id="local">
+        Local chat
+      </button>
+      <button type="button" data-chat-environment-id="remote">
+        Remote chat
+      </button>
+    </>
+  );
+}
+
+it("opens the folder picker on the machine of the chat with focus", async () => {
+  await using screen = await render(<ProjectShortcutFixture />, options);
+
+  await screen.getByRole("button", { name: "Remote chat" }).click();
+  await userEvent.keyboard("{Control>}p{/Control}");
+  expect(useCommandPaletteStore.getState().openIntent).toEqual({
+    kind: "add-project",
+    browse: true,
+    environmentId: "remote",
+  });
+
+  await screen.getByRole("button", { name: "Local chat" }).click();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  expect(useCommandPaletteStore.getState().openIntent).toEqual({
+    kind: "add-project",
+    browse: true,
+    environmentId: "local",
+  });
+});
 
 it("leaves the launcher's letters to the launcher, in either case", async () => {
   const composerKeys: string[] = [];

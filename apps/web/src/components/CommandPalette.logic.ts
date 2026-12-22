@@ -97,6 +97,7 @@ export type CommandPaletteOpenIntent =
       readonly kind: "add-project";
       /** The draft a project is being picked for; one with user content moves to it. */
       readonly draftId?: DraftId;
+      readonly browse?: boolean;
       /** The machine to add it on, which skips choosing one. */
       readonly environmentId?: EnvironmentId;
     }
@@ -127,6 +128,7 @@ export type CommandPaletteUiAction =
     }
   | {
       readonly _tag: "OpenAddProject";
+      readonly browse?: boolean;
       readonly draftId?: DraftId;
       readonly environmentId?: EnvironmentId;
     }
@@ -192,6 +194,7 @@ export function reduceCommandPaletteUiState(
     case "OpenAddProject":
       return openWithIntent({
         kind: "add-project",
+        ...(action.browse ? { browse: true } : {}),
         ...(action.draftId ? { draftId: action.draftId } : {}),
         ...(action.environmentId ? { environmentId: action.environmentId } : {}),
       });

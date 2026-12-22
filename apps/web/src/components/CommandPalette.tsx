@@ -336,9 +336,17 @@ const latestProjectOpen = new Map<DraftId | null, symbol>();
 function openIntentView(
   intent: CommandPaletteOpenIntent | null,
   resolve: MessageResolver,
+  initialQuery: string,
 ): CommandPaletteView | null {
   switch (intent?.kind) {
     case "add-project":
+      if (intent.browse) {
+        return {
+          addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
+          groups: [],
+          initialQuery,
+        };
+      }
       return {
         addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
         groups: [
@@ -535,6 +543,16 @@ function OpenCommandPaletteDialog(props: {
         linkedThreadSearch: null,
       };
     }
+    const intent = props.openIntent;
+    if (intent?.kind === "add-project" && intent.browse) {
+      const owner = environments.find(
+        (environment) => environment.environmentId === intent.environmentId,
+      );
+      return {
+        query: getAddProjectInitialQuery(owner?.serverConfig?.settings.addProjectBaseDirectory),
+        linkedThreadSearch: null,
+      };
+    }
     return { query: "", linkedThreadSearch: null };
   });
   const linkedThreadSearch = initialSearch.linkedThreadSearch;
@@ -544,9 +562,11 @@ function OpenCommandPaletteDialog(props: {
   const hidingAnywhere = useAnyEnvironmentHiding();
   const linkedThreadRefs = useEnvironmentThreadRefs(linkedEnvironmentId);
   const [searchState, dispatchSearch] = useReducer(reduceCommandPaletteSearchState, null, () => {
-    const view = props.initialContext ? null : openIntentView(props.openIntent, messages);
+    const view = props.initialContext
+      ? null
+      : openIntentView(props.openIntent, messages, initialSearch.query);
     return view
-      ? { query: "", views: [{ view, parentQuery: "" }] }
+      ? { query: view.initialQuery ?? "", views: [{ view, parentQuery: "" }] }
       : createCommandPaletteSearchState(initialSearch.query);
   });
   const { query, views: viewStack } = searchState;
@@ -768,7 +788,7 @@ function OpenCommandPaletteDialog(props: {
     projectHint?: Pick<Project, "title" | "workspaceRoot"> | null,
   ) => {
     if (addProjectDraftId === null) {
-      const providers = readEnvironmentProviders(projectRef.environmentId);
+      const providers = readEnvironmentProviders(projectRef.environmentId) ?? [];
       const envSettings = environments.find(
         (entry) => entry.environmentId === projectRef.environmentId,
       )?.serverConfig?.settings;
@@ -776,41 +796,38 @@ function OpenCommandPaletteDialog(props: {
         ? (resolveDefaultProviderModelSelection(providers, envSettings.defaultModelSelection) ??
           resolveProjectDefaultProviderModelSelection(providers, envSettings, projectRef.projectId))
         : null;
-      if (modelSelection !== null) {
-        const knownProject =
-          projectHint ??
-          projects.find(
-            (candidate) =>
-              candidate.environmentId === projectRef.environmentId &&
-              candidate.id === projectRef.projectId,
-          ) ??
-          null;
-        const threadTitle =
-          folderNameFromPath(knownProject?.workspaceRoot) ??
-          knownProject?.title?.trim() ??
-          gt`New thread`;
-        const threadId = newThreadId();
-        const result = await launchEmptyThread({
-          environmentId: projectRef.environmentId,
-          input: {
-            threadId,
-            projectId: projectRef.projectId,
-            title: threadTitle,
-            modelSelection,
-            runtimeMode: envSettings?.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
-            interactionMode: "default",
-          },
-        });
-        if (result._tag === "Success") {
-          pinSplitThread({ environmentId: projectRef.environmentId, threadId });
-          return;
-        }
+      if (modelSelection === null) {
+        throw new Error(messages(msg("No models are available for this provider.")));
       }
+      const knownProject =
+        projectHint ??
+        projects.find(
+          (candidate) =>
+            candidate.environmentId === projectRef.environmentId &&
+            candidate.id === projectRef.projectId,
+        ) ??
+        null;
+      const threadTitle =
+        folderNameFromPath(knownProject?.workspaceRoot) ??
+        knownProject?.title?.trim() ??
+        gt`New thread`;
+      const threadId = newThreadId();
+      const result = await launchEmptyThread({
+        environmentId: projectRef.environmentId,
+        input: {
+          threadId,
+          projectId: projectRef.projectId,
+          title: threadTitle,
+          modelSelection,
+          runtimeMode: envSettings?.defaultRuntimeMode ?? DEFAULT_RUNTIME_MODE,
+          interactionMode: "default",
+        },
+      });
+      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      pinSplitThread({ environmentId: projectRef.environmentId, threadId });
+      return;
     }
-    const group =
-      addProjectDraftId === null
-        ? undefined
-        : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
+    const group = useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
     return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
   };
   const openSyncedProject = async (
@@ -2573,12 +2590,7 @@ function OpenCommandPaletteDialog(props: {
         clientSettings.sidebarThreadSortOrder,
       );
       if (latestThread && latestThread.settledOverride !== "settled") {
-        await navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(
-            scopeThreadRef(latestThread.environmentId, latestThread.id),
-          ),
-        });
+        pinSplitThread(scopeThreadRef(latestThread.environmentId, latestThread.id));
       } else {
         const navigationResult = await settlePromise(() =>
           openProjectNewThread(scopeProjectRef(existing.environmentId, existing.id)),

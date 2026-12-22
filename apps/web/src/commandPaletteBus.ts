@@ -18,6 +18,7 @@ export interface CommandPaletteOpenDetail {
   readonly draftId?: DraftId | null;
   /** With add-project: the machine to add it on. */
   readonly environmentId?: EnvironmentId;
+  readonly browse?: boolean;
   readonly query?: string;
   readonly linkedThreads?: CommandPaletteLinkedThreads;
 }
@@ -31,6 +32,7 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
   } else if (detail.open === "add-project") {
     dispatchCommandPalette({
       _tag: "OpenAddProject",
+      ...(detail.browse ? { browse: true } : {}),
       ...(detail.draftId ? { draftId: detail.draftId } : {}),
       ...(detail.environmentId ? { environmentId: detail.environmentId } : {}),
     });
