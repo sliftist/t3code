@@ -1,4 +1,5 @@
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 export type SummaryNodeStatus = "pending" | "in_progress" | "done" | "blocked" | "dropped";
 
@@ -53,12 +54,15 @@ export interface SummaryTreeDelta {
 
 export interface FormattedTurnItem {
   readonly index: number;
+  readonly position: number;
   readonly id: string;
   readonly type: string;
   readonly role: "user" | "assistant" | "thinking" | "tool" | "system";
   readonly label: string;
   readonly body: string;
   readonly meta?: string;
+  readonly timestampMs: number | null;
+  readonly durationMs: number | null;
 }
 
 export const EMPTY_SUMMARY_TREE: SummaryTreeState = {
@@ -133,36 +137,59 @@ function stringifyUnknown(value: unknown): string {
   }
 }
 
+function toEpochMs(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string") {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (DateTime.isDateTime(value)) {
+    return DateTime.toEpochMillis(value);
+  }
+  return null;
+}
+
 export function formatTurnItem(
   row: OrchestrationV2ProjectedTurnItem,
   index: number,
 ): FormattedTurnItem {
   const item = row.item;
   const id = String(row.sourceItemId);
+  const startedAtMs = toEpochMs(item.startedAt);
+  const completedAtMs = toEpochMs(item.completedAt);
+  const updatedAtMs = toEpochMs(item.updatedAt);
+  const timestampMs = startedAtMs ?? updatedAtMs ?? completedAtMs;
+  const durationMs =
+    startedAtMs !== null && completedAtMs !== null && completedAtMs >= startedAtMs
+      ? completedAtMs - startedAtMs
+      : null;
+  const base = {
+    index,
+    position: row.position,
+    id,
+    type: item.type,
+    timestampMs,
+    durationMs,
+  };
   switch (item.type) {
     case "user_message":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "user",
         label: "User",
         body: item.text || "(empty user message)",
       };
     case "assistant_message":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "assistant",
         label: item.phase ? `Assistant (${item.phase})` : "Assistant",
         body: item.text || "(empty assistant message)",
       };
     case "reasoning":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "thinking",
         label: "Thinking",
         body: item.text || "(empty reasoning)",
@@ -172,9 +199,7 @@ export function formatTurnItem(
       if (item.exitCode !== undefined) parts.push(`exit=${item.exitCode}`);
       if (item.output) parts.push(item.output);
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "tool",
         label: item.description ? `Command: ${item.description}` : "Command",
         body: parts.join("\n"),
@@ -192,9 +217,7 @@ export function formatTurnItem(
         .join(" ");
       const diff = item.diffStr ?? item.newStr ?? "";
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "tool",
         label: `File: ${item.fileName}`,
         body: diff ? `${summary}\n${diff}` : summary,
@@ -202,9 +225,7 @@ export function formatTurnItem(
     }
     case "file_search":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "tool",
         label: `File search${item.pattern ? `: ${item.pattern}` : ""}`,
         body: item.results
@@ -213,9 +234,7 @@ export function formatTurnItem(
       };
     case "web_search":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "tool",
         label: "Web search",
         body: [
@@ -227,9 +246,7 @@ export function formatTurnItem(
       };
     case "dynamic_tool":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "tool",
         label: `Tool: ${item.toolName ?? "unknown"}`,
         body: [
@@ -241,9 +258,7 @@ export function formatTurnItem(
       };
     case "subagent":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "tool",
         label: `Subagent (${item.providerInstanceId})`,
         body: [
@@ -255,9 +270,7 @@ export function formatTurnItem(
       };
     case "todo_list":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "system",
         label: "Todo list",
         body: item.steps
@@ -266,45 +279,35 @@ export function formatTurnItem(
       };
     case "proposed_plan":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "assistant",
         label: "Proposed plan",
         body: item.markdown,
       };
     case "compaction":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "system",
         label: "Compaction",
         body: item.summary ?? "Context compacted",
       };
     case "error":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "system",
         label: "Error",
         body: item.failure.message,
       };
     case "system_notice":
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "system",
         label: "Notice",
         body: item.message,
       };
     default:
       return {
-        index,
-        id,
-        type: item.type,
+        ...base,
         role: "system",
         label: item.type,
         body: stringifyUnknown(item),

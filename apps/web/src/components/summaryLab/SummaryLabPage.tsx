@@ -162,6 +162,42 @@ function clearThreadSession(threadKey: string): void {
   }
 }
 
+function formatItemTimestamp(ms: number | null): string | null {
+  if (ms === null) return null;
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString();
+  }
+}
+
+function formatRelativeAge(ms: number | null): string | null {
+  if (ms === null) return null;
+  const diffSec = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const diffMin = Math.round(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.round(diffMin / 60);
+  if (diffHr < 48) return `${diffHr}h ago`;
+  const diffDays = Math.round(diffHr / 24);
+  return `${diffDays}d ago`;
+}
+
+function formatItemDuration(ms: number | null): string | null {
+  if (ms === null || ms < 100) return null;
+  if (ms < 1000) return `${ms}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const mins = Math.floor(ms / 60_000);
+  const secs = Math.round((ms % 60_000) / 1000);
+  return `${mins}m ${secs}s`;
+}
+
 function readStoredString(key: string, fallback: string): string {
   try {
     const val = window.localStorage.getItem(key);
@@ -831,6 +867,21 @@ export function SummaryLabPage() {
   const inspectedStep =
     inspectedStepIndex !== null ? stepLogs[inspectedStepIndex] ?? null : null;
 
+  const loadedTimeSpan = useMemo(() => {
+    let earliest: number | null = null;
+    let latest: number | null = null;
+    for (const item of formattedItems) {
+      if (item.timestampMs === null) continue;
+      if (earliest === null || item.timestampMs < earliest) earliest = item.timestampMs;
+      if (latest === null || item.timestampMs > latest) latest = item.timestampMs;
+    }
+    return { earliest, latest };
+  }, [formattedItems]);
+
+  const totalVisibleInThread = selectedThread?.visibleItemCount ?? formattedItems.length;
+  const unloadedOlderCount = Math.max(0, totalVisibleInThread - formattedItems.length);
+  const nextStepCount = Math.max(0, Math.min(chunkSize, formattedItems.length - cursorIndex));
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
       {/* Top Toolbar */}
@@ -866,6 +917,7 @@ export function SummaryLabPage() {
               size="xs"
               variant="outline"
               disabled={threadHistory.loading}
+              title="Fetch all earlier turns from the beginning of this thread so nothing is cut off"
               onClick={() =>
                 void loadEarlierHistory({
                   environmentId: selectedRef.environmentId,
@@ -878,7 +930,7 @@ export function SummaryLabPage() {
               ) : (
                 <HistoryIcon className="mr-1 size-3" />
               )}
-              Load full history
+              Load full history{unloadedOlderCount > 0 ? ` (+${unloadedOlderCount})` : ""}
             </Button>
           ) : null}
         </div>
@@ -889,6 +941,7 @@ export function SummaryLabPage() {
           <select
             value={summarizerModelKey}
             onChange={(e) => setSummarizerModelKey(e.target.value)}
+            title="Cheap model used to incrementally update the summary tree"
             className="h-7 max-w-[220px] rounded border border-border/70 bg-background px-2 text-xs outline-none focus:border-sky-500/60"
           >
             {modelOptions.map((opt) => (
@@ -901,7 +954,10 @@ export function SummaryLabPage() {
 
         {/* Step controls */}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
+          <label
+            className="flex items-center gap-1 text-[11px] text-muted-foreground"
+            title="Number of conversation items sent to the summarizer in each model call"
+          >
             Chunk:
             <select
               value={chunkSize}
@@ -921,6 +977,7 @@ export function SummaryLabPage() {
               type="button"
               size="xs"
               variant="destructive"
+              title="Abort the currently running summarization request"
               onClick={() => abortRef.current?.abort()}
             >
               <SquareIcon className="mr-1 size-3" />
@@ -933,16 +990,18 @@ export function SummaryLabPage() {
                 size="xs"
                 variant="default"
                 disabled={cursorIndex >= formattedItems.length || !summarizerModel}
+                title={`Immediately run the summarizer model on the next ${nextStepCount} unsummarized items (#${cursorIndex}–#${Math.max(cursorIndex, nextChunkEnd)}) and apply the returned delta to the tree`}
                 onClick={() => void handleStepTo(nextChunkEnd)}
               >
                 <PlayIcon className="mr-1 size-3" />
-                Step +{Math.max(0, Math.min(chunkSize, formattedItems.length - cursorIndex))}
+                Run +{nextStepCount}
               </Button>
               <Button
                 type="button"
                 size="xs"
                 variant="outline"
                 disabled={cursorIndex >= formattedItems.length || !summarizerModel}
+                title={`Immediately run the summarizer in chunks of ${chunkSize} across all remaining loaded items (#${cursorIndex}–#${Math.max(0, formattedItems.length - 1)})`}
                 onClick={() => void handleStepTo(formattedItems.length - 1)}
               >
                 Run all
@@ -950,7 +1009,13 @@ export function SummaryLabPage() {
             </>
           )}
 
-          <Button type="button" size="xs" variant="ghost" onClick={resetSummarizer}>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            title="Clear the summary tree, delta history, evaluator chat, and reset cursor back to item #0"
+            onClick={resetSummarizer}
+          >
             <RotateCcwIcon className="mr-1 size-3" />
             Reset
           </Button>
@@ -959,14 +1024,26 @@ export function SummaryLabPage() {
 
       {/* Status strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 bg-muted/20 px-4 py-1 text-[11px] text-muted-foreground">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <span>
-            Progress:{" "}
+            Summarized:{" "}
             <strong className="text-foreground">
               {cursorIndex} / {formattedItems.length}
             </strong>{" "}
-            items ({tree.stepCount} steps, {tree.nodes.length} nodes)
+            loaded{unloadedOlderCount > 0 ? ` (${totalVisibleInThread} total)` : ""} ·{" "}
+            {tree.stepCount} steps, {tree.nodes.length} nodes
           </span>
+          {loadedTimeSpan.earliest !== null && loadedTimeSpan.latest !== null ? (
+            <span
+              className="flex items-center gap-1"
+              title="Earliest to latest timestamp currently loaded in this transcript"
+            >
+              <ClockIcon className="size-3" />
+              {formatItemTimestamp(loadedTimeSpan.earliest)} (
+              {formatRelativeAge(loadedTimeSpan.earliest)}) →{" "}
+              {formatItemTimestamp(loadedTimeSpan.latest)}
+            </span>
+          ) : null}
           {threadProjection === null && selectedRef ? (
             <span className="flex items-center gap-1 text-amber-400">
               <Loader2Icon className="size-3 animate-spin" /> Loading thread...
@@ -975,7 +1052,10 @@ export function SummaryLabPage() {
           {runError ? <span className="text-red-400">{runError}</span> : null}
         </div>
         <div className="flex items-center gap-3">
-          <label className="flex cursor-pointer items-center gap-1">
+          <label
+            className="flex cursor-pointer items-center gap-1"
+            title="Show or hide thinking/reasoning blocks in the left transcript pane"
+          >
             <input
               type="checkbox"
               checked={showThinkingInChat}
@@ -983,7 +1063,10 @@ export function SummaryLabPage() {
             />
             Show thinking
           </label>
-          <label className="flex cursor-pointer items-center gap-1">
+          <label
+            className="flex cursor-pointer items-center gap-1"
+            title="Show or hide tool call / command / file change blocks in the left transcript pane"
+          >
             <input
               type="checkbox"
               checked={showToolsInChat}
@@ -1013,6 +1096,37 @@ export function SummaryLabPage() {
             ) : null}
           </div>
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+            {threadHistory.hasMoreHistory && selectedRef ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                <span>
+                  Transcript starts at{" "}
+                  <strong>{formatItemTimestamp(loadedTimeSpan.earliest) ?? "recent page"}</strong>
+                  {unloadedOlderCount > 0
+                    ? ` — ${unloadedOlderCount} older items are not loaded yet.`
+                    : " — earlier history is not loaded yet."}
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={threadHistory.loading}
+                  title="Fetch all earlier turns from the beginning of this thread"
+                  onClick={() =>
+                    void loadEarlierHistory({
+                      environmentId: selectedRef.environmentId,
+                      input: { threadId: selectedRef.threadId, throughStart: true },
+                    })
+                  }
+                >
+                  {threadHistory.loading ? (
+                    <Loader2Icon className="mr-1 size-3 animate-spin" />
+                  ) : (
+                    <HistoryIcon className="mr-1 size-3" />
+                  )}
+                  Load full history
+                </Button>
+              </div>
+            ) : null}
             {displayedChatItems.length === 0 ? (
               <div className="py-12 text-center text-xs text-muted-foreground">
                 No items loaded for this thread yet.
@@ -1027,6 +1141,9 @@ export function SummaryLabPage() {
                   highlightedRange !== null &&
                   item.index >= highlightedRange.from &&
                   item.index <= highlightedRange.to;
+                const tsLabel = formatItemTimestamp(item.timestampMs);
+                const ageLabel = formatRelativeAge(item.timestampMs);
+                const durLabel = formatItemDuration(item.durationMs);
 
                 return (
                   <div
@@ -1043,8 +1160,11 @@ export function SummaryLabPage() {
                             : "border-border/50 opacity-75",
                     )}
                   >
-                    <div className="mb-1.5 flex items-center gap-2">
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                    <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                      <span
+                        className="font-mono text-[10px] text-muted-foreground"
+                        title={`Loaded index #${item.index} (thread position ${item.position})`}
+                      >
                         #{item.index}
                       </span>
                       <span
@@ -1056,6 +1176,20 @@ export function SummaryLabPage() {
                         {style.icon}
                         {item.label}
                       </span>
+                      {tsLabel ? (
+                        <span
+                          className="font-mono text-[10px] text-muted-foreground"
+                          title={
+                            item.timestampMs
+                              ? new Date(item.timestampMs).toISOString()
+                              : undefined
+                          }
+                        >
+                          {tsLabel}
+                          {ageLabel ? ` (${ageLabel})` : ""}
+                          {durLabel ? ` · ${durLabel}` : ""}
+                        </span>
+                      ) : null}
                       {isSummarized ? (
                         <span className="text-[10px] text-emerald-400">summarized</span>
                       ) : isInNextChunk ? (
@@ -1064,6 +1198,7 @@ export function SummaryLabPage() {
                       {!isSummarized && !isRunning ? (
                         <button
                           type="button"
+                          title={`Immediately run the summarizer in chunks from #${cursorIndex} through #${item.index}`}
                           onClick={() => void handleStepTo(item.index)}
                           className="ml-auto rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-sky-500/50 hover:text-foreground"
                         >
