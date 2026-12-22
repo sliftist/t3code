@@ -87,6 +87,8 @@ interface StepLogEntry {
   readonly delta: SummaryTreeDelta | null;
   readonly error: string | null;
   readonly durationMs: number;
+  readonly itemCount?: number;
+  readonly itemTokens?: number;
   readonly inputTokens?: number;
   readonly outputTokens?: number;
   readonly estimatedCostUsd?: number | null;
@@ -1143,6 +1145,8 @@ export function SummaryLabPage() {
       const nextTree = parsed.delta
         ? applySummaryDelta(tree, parsed.delta, { fromIndex: fromPos, toIndex: toPos })
         : tree;
+      const itemCount = activeWindowItems.length;
+      const itemTokens = estimateTokensFromChars(activeWindowStats.newChars);
       const inputTokens = estimateTokensFromChars(prompt.length);
       const outputTokens = estimateTokensFromChars(result.text.length);
       const costUsd = estimateCostUsd(inputTokens, outputTokens, summarizerModel.pricing);
@@ -1156,6 +1160,8 @@ export function SummaryLabPage() {
         delta: parsed.delta,
         error: parsed.error,
         durationMs: result.durationMs,
+        itemCount,
+        itemTokens,
         inputTokens,
         outputTokens,
         estimatedCostUsd: costUsd,
@@ -1295,12 +1301,31 @@ export function SummaryLabPage() {
   }, [activeWindowItems, includeThinking, includeTools, maxItemChars, previewNextPrompt]);
 
   const runTotals = useMemo(() => {
+    let totalItems = 0;
+    let totalItemTokens = 0;
     let totalIn = 0;
     let totalOut = 0;
     let totalCost = 0;
     let hasCost = false;
     let totalDurationMs = 0;
     for (const log of stepLogs) {
+      if (typeof log.itemCount === "number") {
+        totalItems += log.itemCount;
+      } else {
+        totalItems += formattedItems.filter(
+          (item) => item.position >= log.fromIndex && item.position <= log.toIndex,
+        ).length;
+      }
+      if (typeof log.itemTokens === "number") {
+        totalItemTokens += log.itemTokens;
+      } else {
+        let chars = 0;
+        for (const item of formattedItems) {
+          if (item.position < log.fromIndex || item.position > log.toIndex) continue;
+          chars += Math.min(item.body.length, maxItemChars);
+        }
+        totalItemTokens += estimateTokensFromChars(chars);
+      }
       totalIn += log.inputTokens ?? estimateTokensFromChars(log.prompt.length);
       totalOut += log.outputTokens ?? estimateTokensFromChars(log.rawResponse.length);
       totalDurationMs += log.durationMs;
@@ -1310,12 +1335,14 @@ export function SummaryLabPage() {
       }
     }
     return {
+      totalItems,
+      totalItemTokens,
       totalIn,
       totalOut,
       totalCost: hasCost ? totalCost : null,
       totalDurationMs,
     };
-  }, [stepLogs]);
+  }, [stepLogs, formattedItems, maxItemChars]);
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
@@ -1713,6 +1740,42 @@ export function SummaryLabPage() {
           {/* TAB 1: PURE TREE VIEW */}
           {rightTab === "tree" ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              {stepLogs.length > 0 ? (
+                <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 border border-border/80 bg-card/50 px-3 py-1.5 text-[11px] text-muted-foreground">
+                  <span>
+                    Items input:{" "}
+                    <strong className="font-mono text-foreground">
+                      {runTotals.totalItems.toLocaleString()}
+                    </strong>
+                    {summarizedRange
+                      ? ` (#${summarizedRange.fromPos}–#${summarizedRange.toPos})`
+                      : ""}
+                  </span>
+                  <span title="Estimated tokens of the conversation items fed into the summarizer">
+                    Item tokens:{" "}
+                    <strong className="font-mono text-foreground">
+                      ~{runTotals.totalItemTokens.toLocaleString()}
+                    </strong>
+                  </span>
+                  <span title="Total prompt input / delta output tokens across all summarizer runs">
+                    Model:{" "}
+                    <strong className="font-mono text-foreground">
+                      ~{runTotals.totalIn.toLocaleString()} in / ~
+                      {runTotals.totalOut.toLocaleString()} out
+                    </strong>
+                  </span>
+                  <span>
+                    Spend:{" "}
+                    <strong className="font-mono text-emerald-400">
+                      {formatUsdCost(runTotals.totalCost)}
+                    </strong>
+                  </span>
+                  <span className="ml-auto font-mono">
+                    {stepLogs.length} {stepLogs.length === 1 ? "run" : "runs"} ·{" "}
+                    {(runTotals.totalDurationMs / 1000).toFixed(1)}s
+                  </span>
+                </div>
+              ) : null}
               {!tree.goal && rootNodes.length === 0 ? (
                 <div className="border border-dashed border-border/70 py-12 text-center text-xs text-muted-foreground">
                   No summary tree yet — click <strong>Run</strong> above the transcript to summarize
