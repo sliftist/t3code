@@ -207,6 +207,21 @@ function formatItemDuration(ms: number | null): string | null {
   return `${mins}m ${secs}s`;
 }
 
+function estimateTokensFromChars(chars: number): number {
+  if (chars <= 0) return 0;
+  return Math.max(1, Math.round(chars / 4));
+}
+
+function formatCompactCount(value: number): string {
+  if (value < 1000) return String(value);
+  if (value < 10_000) return `${(value / 1000).toFixed(1)}k`;
+  return `${Math.round(value / 1000)}k`;
+}
+
+function formatCompactTokens(chars: number): string {
+  return `~${formatCompactCount(estimateTokensFromChars(chars))} tok`;
+}
+
 function readStoredString(key: string, fallback: string): string {
   try {
     const val = window.localStorage.getItem(key);
@@ -343,6 +358,7 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
   isHighlighted,
   isRunning,
   cursorIndex,
+  maxItemChars,
   onStartHere,
   onSummarizeTo,
 }: {
@@ -354,6 +370,7 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
   readonly isHighlighted: boolean;
   readonly isRunning: boolean;
   readonly cursorIndex: number;
+  readonly maxItemChars: number;
   readonly onStartHere: (index: number) => void;
   readonly onSummarizeTo: (index: number) => void;
 }) {
@@ -380,6 +397,9 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
   const tsLabel = formatItemTimestamp(item.timestampMs);
   const ageLabel = formatRelativeAge(item.timestampMs);
   const durLabel = formatItemDuration(item.durationMs);
+  const bodyChars = displayBody.length;
+  const bodyTokens = estimateTokensFromChars(bodyChars);
+  const isCappedForPrompt = bodyChars > maxItemChars;
 
   return (
     <div
@@ -423,6 +443,22 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
             {durLabel ? ` · ${durLabel}` : ""}
           </span>
         ) : null}
+        <span
+          className={cn(
+            "rounded border px-1 py-0 font-mono text-[10px]",
+            isCappedForPrompt
+              ? "border-amber-500/35 bg-amber-500/10 text-amber-300"
+              : "border-border/50 bg-muted/30 text-muted-foreground",
+          )}
+          title={
+            isCappedForPrompt
+              ? `${bodyChars.toLocaleString()} chars (~${bodyTokens.toLocaleString()} tok); capped to ${maxItemChars.toLocaleString()} chars (~${estimateTokensFromChars(maxItemChars).toLocaleString()} tok) when sent to summarizer`
+              : `${bodyChars.toLocaleString()} chars (~${bodyTokens.toLocaleString()} tokens)`
+          }
+        >
+          {formatCompactTokens(bodyChars)}
+          {isCappedForPrompt ? ` → ${formatCompactTokens(maxItemChars)}` : ""}
+        </span>
         {item.hasOmittedBody && !hydratedQuery.data?.item ? (
           <span
             className="rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0 text-[10px] text-amber-300"
@@ -1106,6 +1142,21 @@ export function SummaryLabPage() {
   const unloadedOlderCount = Math.max(0, totalVisibleInThread - formattedItems.length);
   const nextStepCount = Math.max(0, Math.min(chunkSize, formattedItems.length - cursorIndex));
 
+  const nextChunkStats = useMemo(() => {
+    if (formattedItems.length === 0 || cursorIndex >= formattedItems.length) {
+      return { newChars: 0, promptChars: 0 };
+    }
+    let newChars = 0;
+    for (let i = cursorIndex; i <= nextChunkEnd; i++) {
+      const item = formattedItems[i];
+      if (!item) continue;
+      if (!includeThinking && item.role === "thinking") continue;
+      if (!includeTools && item.role === "tool") continue;
+      newChars += Math.min(item.body.length, maxItemChars);
+    }
+    return { newChars, promptChars: previewNextPrompt.length };
+  }, [formattedItems, cursorIndex, nextChunkEnd, includeThinking, includeTools, maxItemChars, previewNextPrompt]);
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
       {/* Top Toolbar */}
@@ -1237,11 +1288,12 @@ export function SummaryLabPage() {
                 size="xs"
                 variant="default"
                 disabled={cursorIndex >= formattedItems.length || !summarizerModel}
-                title={`Immediately run the summarizer model on the next ${nextStepCount} unsummarized items (#${cursorIndex}–#${Math.max(cursorIndex, nextChunkEnd)}) and apply the returned delta to the tree`}
+                title={`Immediately run the summarizer on the next ${nextStepCount} items (#${cursorIndex}–#${Math.max(cursorIndex, nextChunkEnd)}): ~${estimateTokensFromChars(nextChunkStats.newChars).toLocaleString()} new content tok · ~${estimateTokensFromChars(nextChunkStats.promptChars).toLocaleString()} total prompt tok (${nextChunkStats.promptChars.toLocaleString()} chars)`}
                 onClick={() => void handleStepTo(nextChunkEnd)}
               >
                 <PlayIcon className="mr-1 size-3" />
                 Run +{nextStepCount}
+                {nextStepCount > 0 ? ` (${formatCompactTokens(nextChunkStats.promptChars)})` : ""}
               </Button>
               <Button
                 type="button"
@@ -1502,6 +1554,7 @@ export function SummaryLabPage() {
                   }
                   isRunning={isRunning}
                   cursorIndex={cursorIndex}
+                  maxItemChars={maxItemChars}
                   onStartHere={(idx) => {
                     setSummarizationStart(idx);
                     jumpToItemIndex(idx);
@@ -1639,6 +1692,9 @@ export function SummaryLabPage() {
                             {log.error
                               ? `Parse error: ${log.error}`
                               : log.delta?.note || `${log.delta?.ops.length ?? 0} ops`}
+                          </span>
+                          <span className="font-mono text-[10px] text-muted-foreground">
+                            {formatCompactTokens(log.prompt.length)}
                           </span>
                           <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
                             <ClockIcon className="size-3" />
