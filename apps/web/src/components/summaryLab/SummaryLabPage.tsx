@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type {
+  EnvironmentId,
   ModelSelection,
   ProviderInstanceId,
   ServerProvider,
@@ -10,6 +11,7 @@ import {
   BrainIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   CircleDashedIcon,
   CircleDotIcon,
@@ -18,7 +20,9 @@ import {
   GitBranchIcon,
   HistoryIcon,
   Loader2Icon,
+  Maximize2Icon,
   MessageSquareIcon,
+  Minimize2Icon,
   PlayIcon,
   RotateCcwIcon,
   SendIcon,
@@ -29,7 +33,7 @@ import {
   WrenchIcon,
   XCircleIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { usePrimaryEnvironmentId } from "../../state/environments";
@@ -39,6 +43,8 @@ import {
   useThreadProjection,
   useThreadVisibleTurnItems,
 } from "../../state/entities";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
@@ -52,6 +58,7 @@ import {
   DEFAULT_SYSTEM_PROMPT,
   EMPTY_SUMMARY_TREE,
   formatTurnItem,
+  formatTurnItemBody,
   parseSummaryDelta,
   type FormattedTurnItem,
   type SummaryNodeStatus,
@@ -323,6 +330,157 @@ function roleStyle(role: FormattedTurnItem["role"]) {
   }
 }
 
+const VIEW_PAGE_SIZE = 60;
+
+const TranscriptItemCard = memo(function TranscriptItemCard({
+  item,
+  environmentId,
+  isSummarized,
+  isInNextChunk,
+  isHighlighted,
+  isRunning,
+  cursorIndex,
+  onSummarizeTo,
+}: {
+  readonly item: FormattedTurnItem;
+  readonly environmentId: EnvironmentId | null;
+  readonly isSummarized: boolean;
+  readonly isInNextChunk: boolean;
+  readonly isHighlighted: boolean;
+  readonly isRunning: boolean;
+  readonly cursorIndex: number;
+  readonly onSummarizeTo: (index: number) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const needsHydration = expanded && item.hasOmittedBody && environmentId !== null;
+  const hydratedQuery = useEnvironmentQuery(
+    needsHydration
+      ? orchestrationEnvironment.turnItem({
+          environmentId,
+          input: { threadId: item.sourceThreadId, itemId: item.rawItemId },
+        })
+      : null,
+  );
+
+  const displayBody = useMemo(() => {
+    if (expanded && hydratedQuery.data?.item) {
+      return formatTurnItemBody(hydratedQuery.data.item).body;
+    }
+    return item.body;
+  }, [expanded, hydratedQuery.data, item.body]);
+
+  const isLong = item.hasOmittedBody || displayBody.length > 420 || displayBody.split("\n").length > 8;
+  const style = roleStyle(item.role);
+  const tsLabel = formatItemTimestamp(item.timestampMs);
+  const ageLabel = formatRelativeAge(item.timestampMs);
+  const durLabel = formatItemDuration(item.durationMs);
+
+  return (
+    <div
+      className={cn(
+        "rounded-lg border p-2.5 text-xs transition-colors",
+        style.bg,
+        isHighlighted
+          ? "border-sky-400 ring-1 ring-sky-400/50"
+          : isSummarized
+            ? "border-l-2 border-border/60 border-l-emerald-500/70"
+            : isInNextChunk
+              ? "border-l-2 border-sky-500/40 border-l-sky-400"
+              : "border-border/50 opacity-75",
+      )}
+    >
+      <div className="mb-1.5 flex flex-wrap items-center gap-2">
+        <span
+          className="font-mono text-[10px] text-muted-foreground"
+          title={`Loaded index #${item.index} (thread position ${item.position})`}
+        >
+          #{item.index}
+        </span>
+        <span
+          className={cn(
+            "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium",
+            style.badge,
+          )}
+        >
+          {style.icon}
+          {item.label}
+        </span>
+        {tsLabel ? (
+          <span
+            className="font-mono text-[10px] text-muted-foreground"
+            title={item.timestampMs ? new Date(item.timestampMs).toISOString() : undefined}
+          >
+            {tsLabel}
+            {ageLabel ? ` (${ageLabel})` : ""}
+            {durLabel ? ` · ${durLabel}` : ""}
+          </span>
+        ) : null}
+        {item.hasOmittedBody && !hydratedQuery.data?.item ? (
+          <span
+            className="rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0 text-[10px] text-amber-300"
+            title="Full output was omitted on the wire; click Expand to fetch it from the server"
+          >
+            truncated
+          </span>
+        ) : null}
+        {isSummarized ? (
+          <span className="text-[10px] text-emerald-400">summarized</span>
+        ) : isInNextChunk ? (
+          <span className="text-[10px] text-sky-400">next chunk</span>
+        ) : null}
+        <div className="ml-auto flex items-center gap-1">
+          {isLong ? (
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              title={
+                expanded
+                  ? "Collapse back to compact preview"
+                  : item.hasOmittedBody
+                    ? "Fetch full omitted content from the server and expand"
+                    : "Expand full content"
+              }
+              className="inline-flex items-center gap-1 rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-foreground/40 hover:text-foreground"
+            >
+              {hydratedQuery.isPending ? (
+                <Loader2Icon className="size-2.5 animate-spin" />
+              ) : expanded ? (
+                <Minimize2Icon className="size-2.5" />
+              ) : (
+                <Maximize2Icon className="size-2.5" />
+              )}
+              {expanded ? "Collapse" : item.hasOmittedBody ? "Fetch full" : "Expand"}
+            </button>
+          ) : null}
+          {!isSummarized && !isRunning ? (
+            <button
+              type="button"
+              title={`Immediately run the summarizer in chunks from #${cursorIndex} through #${item.index}`}
+              onClick={() => onSummarizeTo(item.index)}
+              className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-sky-500/50 hover:text-foreground"
+            >
+              Summarize to #{item.index}
+            </button>
+          ) : null}
+        </div>
+      </div>
+      {hydratedQuery.error ? (
+        <div className="mb-1 text-[10px] text-red-400">
+          Failed to fetch full item: {hydratedQuery.error}
+        </div>
+      ) : null}
+      <pre
+        className={cn(
+          "overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-foreground/90",
+          expanded ? "max-h-none" : "max-h-44",
+        )}
+      >
+        {displayBody}
+      </pre>
+    </div>
+  );
+});
+
 function SummaryTreeBranch({
   node,
   childrenByParent,
@@ -561,6 +719,8 @@ export function SummaryLabPage() {
     to: number;
   } | null>(null);
   const [inspectedStepIndex, setInspectedStepIndex] = useState<number | null>(null);
+  const [viewOffset, setViewOffset] = useState<number>(0);
+  const [jumpInput, setJumpInput] = useState<string>("");
 
   // Critic chat state
   const [criticMessages, setCriticMessages] = useState<ReadonlyArray<CriticMessage>>(
@@ -864,6 +1024,22 @@ export function SummaryLabPage() {
     [formattedItems, showThinkingInChat, showToolsInChat],
   );
 
+  const clampedViewOffset = Math.max(
+    0,
+    Math.min(viewOffset, Math.max(0, displayedChatItems.length - VIEW_PAGE_SIZE)),
+  );
+  const windowedChatItems = useMemo(
+    () => displayedChatItems.slice(clampedViewOffset, clampedViewOffset + VIEW_PAGE_SIZE),
+    [displayedChatItems, clampedViewOffset],
+  );
+
+  const jumpToItemIndex = (targetItemIndex: number) => {
+    const pos = displayedChatItems.findIndex((item) => item.index >= targetItemIndex);
+    if (pos >= 0) {
+      setViewOffset(Math.max(0, pos - 4));
+    }
+  };
+
   const inspectedStep =
     inspectedStepIndex !== null ? stepLogs[inspectedStepIndex] ?? null : null;
 
@@ -1079,21 +1255,107 @@ export function SummaryLabPage() {
 
       {/* Main Split Workspace */}
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-2">
-        {/* LEFT: Full Chat Inspector */}
+        {/* LEFT: Full Chat Inspector (windowed for 15k+ item threads) */}
         <div className="flex min-h-0 flex-col border-r border-border/70">
-          <div className="flex items-center justify-between border-b border-border/60 bg-card/30 px-3 py-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-card/30 px-3 py-1.5">
             <span className="text-xs font-medium text-muted-foreground">
-              Full Chat Transcript (all thinking &amp; tool calls expanded)
+              Transcript{" "}
+              {displayedChatItems.length > 0 ? (
+                <span className="font-mono text-[11px] text-foreground">
+                  #{windowedChatItems[0]?.index ?? 0}–#
+                  {windowedChatItems[windowedChatItems.length - 1]?.index ?? 0}
+                </span>
+              ) : null}{" "}
+              <span className="text-[11px]">
+                ({displayedChatItems.length.toLocaleString()} shown)
+              </span>
             </span>
-            {highlightedRange ? (
+            <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
-                onClick={() => setHighlightedRange(null)}
-                className="text-[11px] text-sky-400 hover:underline"
+                disabled={clampedViewOffset === 0}
+                title="Jump to first loaded item"
+                onClick={() => setViewOffset(0)}
+                className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-40"
               >
-                Clear highlight (#{highlightedRange.from}–#{highlightedRange.to})
+                «
               </button>
-            ) : null}
+              <button
+                type="button"
+                disabled={clampedViewOffset === 0}
+                title={`Previous ${VIEW_PAGE_SIZE} items`}
+                onClick={() => setViewOffset(Math.max(0, clampedViewOffset - VIEW_PAGE_SIZE))}
+                className="inline-flex items-center rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-40"
+              >
+                <ChevronLeftIcon className="size-3" />
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={clampedViewOffset + VIEW_PAGE_SIZE >= displayedChatItems.length}
+                title={`Next ${VIEW_PAGE_SIZE} items`}
+                onClick={() =>
+                  setViewOffset(
+                    Math.min(
+                      Math.max(0, displayedChatItems.length - VIEW_PAGE_SIZE),
+                      clampedViewOffset + VIEW_PAGE_SIZE,
+                    ),
+                  )
+                }
+                className="inline-flex items-center rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-40"
+              >
+                Next
+                <ChevronRightIcon className="size-3" />
+              </button>
+              <button
+                type="button"
+                disabled={clampedViewOffset + VIEW_PAGE_SIZE >= displayedChatItems.length}
+                title="Jump to last loaded item"
+                onClick={() =>
+                  setViewOffset(Math.max(0, displayedChatItems.length - VIEW_PAGE_SIZE))
+                }
+                className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-40"
+              >
+                »
+              </button>
+              <button
+                type="button"
+                title={`Jump window to current summarizer cursor (#${cursorIndex})`}
+                onClick={() => jumpToItemIndex(cursorIndex)}
+                className="rounded border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-300 hover:bg-sky-500/20"
+              >
+                Cursor #{cursorIndex}
+              </button>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const num = Number(jumpInput);
+                  if (Number.isFinite(num) && num >= 0) {
+                    jumpToItemIndex(Math.round(num));
+                  }
+                }}
+                className="inline-flex items-center"
+              >
+                <input
+                  type="number"
+                  min={0}
+                  value={jumpInput}
+                  onChange={(e) => setJumpInput(e.target.value)}
+                  placeholder="Jump #"
+                  title="Type an item # and press Enter to jump to it"
+                  className="h-5 w-16 rounded border border-border/60 bg-background px-1.5 font-mono text-[10px] outline-none focus:border-sky-500/60"
+                />
+              </form>
+              {highlightedRange ? (
+                <button
+                  type="button"
+                  onClick={() => setHighlightedRange(null)}
+                  className="text-[10px] text-sky-400 hover:underline"
+                >
+                  Clear #{highlightedRange.from}–#{highlightedRange.to}
+                </button>
+              ) : null}
+            </div>
           </div>
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
             {threadHistory.hasMoreHistory && selectedRef ? (
@@ -1102,117 +1364,94 @@ export function SummaryLabPage() {
                   Transcript starts at{" "}
                   <strong>{formatItemTimestamp(loadedTimeSpan.earliest) ?? "recent page"}</strong>
                   {unloadedOlderCount > 0
-                    ? ` — ${unloadedOlderCount} older items are not loaded yet.`
-                    : " — earlier history is not loaded yet."}
+                    ? ` — ${unloadedOlderCount.toLocaleString()} older items not loaded yet.`
+                    : " — earlier history not loaded yet."}
                 </span>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  disabled={threadHistory.loading}
-                  title="Fetch all earlier turns from the beginning of this thread"
-                  onClick={() =>
-                    void loadEarlierHistory({
-                      environmentId: selectedRef.environmentId,
-                      input: { threadId: selectedRef.threadId, throughStart: true },
-                    })
-                  }
-                >
-                  {threadHistory.loading ? (
-                    <Loader2Icon className="mr-1 size-3 animate-spin" />
-                  ) : (
-                    <HistoryIcon className="mr-1 size-3" />
-                  )}
-                  Load full history
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={threadHistory.loading}
+                    title="Fetch the next older page of items (fast for huge 15k-item threads)"
+                    onClick={() =>
+                      void loadEarlierHistory({
+                        environmentId: selectedRef.environmentId,
+                        input: { threadId: selectedRef.threadId },
+                      })
+                    }
+                  >
+                    {threadHistory.loading ? (
+                      <Loader2Icon className="mr-1 size-3 animate-spin" />
+                    ) : (
+                      <HistoryIcon className="mr-1 size-3" />
+                    )}
+                    Load older page
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={threadHistory.loading}
+                    title="Fetch all earlier turns all the way back to item #0"
+                    onClick={() =>
+                      void loadEarlierHistory({
+                        environmentId: selectedRef.environmentId,
+                        input: { threadId: selectedRef.threadId, throughStart: true },
+                      })
+                    }
+                  >
+                    Load all
+                  </Button>
+                </div>
               </div>
             ) : null}
-            {displayedChatItems.length === 0 ? (
+            {windowedChatItems.length === 0 ? (
               <div className="py-12 text-center text-xs text-muted-foreground">
                 No items loaded for this thread yet.
               </div>
             ) : (
-              displayedChatItems.map((item) => {
-                const style = roleStyle(item.role);
-                const isSummarized = item.index < cursorIndex;
-                const isInNextChunk =
-                  item.index >= cursorIndex && item.index <= nextChunkEnd && cursorIndex < formattedItems.length;
-                const isHighlighted =
-                  highlightedRange !== null &&
-                  item.index >= highlightedRange.from &&
-                  item.index <= highlightedRange.to;
-                const tsLabel = formatItemTimestamp(item.timestampMs);
-                const ageLabel = formatRelativeAge(item.timestampMs);
-                const durLabel = formatItemDuration(item.durationMs);
-
-                return (
-                  <div
-                    key={`${item.id}-${item.index}`}
-                    className={cn(
-                      "rounded-lg border p-2.5 text-xs transition-colors",
-                      style.bg,
-                      isHighlighted
-                        ? "border-sky-400 ring-1 ring-sky-400/50"
-                        : isSummarized
-                          ? "border-l-2 border-border/60 border-l-emerald-500/70"
-                          : isInNextChunk
-                            ? "border-l-2 border-sky-500/40 border-l-sky-400"
-                            : "border-border/50 opacity-75",
-                    )}
-                  >
-                    <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                      <span
-                        className="font-mono text-[10px] text-muted-foreground"
-                        title={`Loaded index #${item.index} (thread position ${item.position})`}
-                      >
-                        #{item.index}
-                      </span>
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium",
-                          style.badge,
-                        )}
-                      >
-                        {style.icon}
-                        {item.label}
-                      </span>
-                      {tsLabel ? (
-                        <span
-                          className="font-mono text-[10px] text-muted-foreground"
-                          title={
-                            item.timestampMs
-                              ? new Date(item.timestampMs).toISOString()
-                              : undefined
-                          }
-                        >
-                          {tsLabel}
-                          {ageLabel ? ` (${ageLabel})` : ""}
-                          {durLabel ? ` · ${durLabel}` : ""}
-                        </span>
-                      ) : null}
-                      {isSummarized ? (
-                        <span className="text-[10px] text-emerald-400">summarized</span>
-                      ) : isInNextChunk ? (
-                        <span className="text-[10px] text-sky-400">next chunk</span>
-                      ) : null}
-                      {!isSummarized && !isRunning ? (
-                        <button
-                          type="button"
-                          title={`Immediately run the summarizer in chunks from #${cursorIndex} through #${item.index}`}
-                          onClick={() => void handleStepTo(item.index)}
-                          className="ml-auto rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-sky-500/50 hover:text-foreground"
-                        >
-                          Summarize to #{item.index}
-                        </button>
-                      ) : null}
-                    </div>
-                    <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-foreground/90">
-                      {item.body}
-                    </pre>
-                  </div>
-                );
-              })
+              windowedChatItems.map((item) => (
+                <TranscriptItemCard
+                  key={`${item.id}-${item.index}`}
+                  item={item}
+                  environmentId={selectedRef?.environmentId ?? null}
+                  isSummarized={item.index < cursorIndex}
+                  isInNextChunk={
+                    item.index >= cursorIndex &&
+                    item.index <= nextChunkEnd &&
+                    cursorIndex < formattedItems.length
+                  }
+                  isHighlighted={
+                    highlightedRange !== null &&
+                    item.index >= highlightedRange.from &&
+                    item.index <= highlightedRange.to
+                  }
+                  isRunning={isRunning}
+                  cursorIndex={cursorIndex}
+                  onSummarizeTo={(idx) => void handleStepTo(idx)}
+                />
+              ))
             )}
+            {clampedViewOffset + VIEW_PAGE_SIZE < displayedChatItems.length ? (
+              <div className="flex items-center justify-center gap-2 pt-2">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={() =>
+                    setViewOffset(
+                      Math.min(
+                        Math.max(0, displayedChatItems.length - VIEW_PAGE_SIZE),
+                        clampedViewOffset + VIEW_PAGE_SIZE,
+                      ),
+                    )
+                  }
+                >
+                  Next {VIEW_PAGE_SIZE} items →
+                </Button>
+              </div>
+            ) : null}
           </div>
         </div>
 
@@ -1291,7 +1530,10 @@ export function SummaryLabPage() {
                       childrenByParent={childrenByParent}
                       activeNodeId={tree.activeNodeId}
                       depth={0}
-                      onSelectRange={(from, to) => setHighlightedRange({ from, to })}
+                      onSelectRange={(from, to) => {
+                        setHighlightedRange({ from, to });
+                        jumpToItemIndex(from);
+                      }}
                     />
                   ))
                 )}

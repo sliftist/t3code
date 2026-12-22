@@ -1,4 +1,9 @@
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2TurnItem,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 export type SummaryNodeStatus = "pending" | "in_progress" | "done" | "blocked" | "dropped";
@@ -56,6 +61,8 @@ export interface FormattedTurnItem {
   readonly index: number;
   readonly position: number;
   readonly id: string;
+  readonly rawItemId: TurnItemId;
+  readonly sourceThreadId: ThreadId;
   readonly type: string;
   readonly role: "user" | "assistant" | "thinking" | "tool" | "system";
   readonly label: string;
@@ -63,6 +70,7 @@ export interface FormattedTurnItem {
   readonly meta?: string;
   readonly timestampMs: number | null;
   readonly durationMs: number | null;
+  readonly hasOmittedBody: boolean;
 }
 
 export const EMPTY_SUMMARY_TREE: SummaryTreeState = {
@@ -150,46 +158,46 @@ function toEpochMs(value: unknown): number | null {
   return null;
 }
 
-export function formatTurnItem(
-  row: OrchestrationV2ProjectedTurnItem,
-  index: number,
-): FormattedTurnItem {
-  const item = row.item;
-  const id = String(row.sourceItemId);
-  const startedAtMs = toEpochMs(item.startedAt);
-  const completedAtMs = toEpochMs(item.completedAt);
-  const updatedAtMs = toEpochMs(item.updatedAt);
-  const timestampMs = startedAtMs ?? updatedAtMs ?? completedAtMs;
-  const durationMs =
-    startedAtMs !== null && completedAtMs !== null && completedAtMs >= startedAtMs
-      ? completedAtMs - startedAtMs
-      : null;
-  const base = {
-    index,
-    position: row.position,
-    id,
-    type: item.type,
-    timestampMs,
-    durationMs,
-  };
+function detectOmittedBody(item: OrchestrationV2TurnItem): boolean {
+  switch (item.type) {
+    case "command_execution":
+      return item.outputOmitted === true;
+    case "dynamic_tool":
+      return item.outputOmitted === true;
+    case "reasoning":
+    case "user_message":
+    case "assistant_message":
+      return Boolean(item.textOmitted);
+    case "subagent":
+      return Boolean(item.promptOmitted || item.resultOmitted);
+    case "checkpoint":
+      return Boolean(item.filesOmitted);
+    default:
+      return false;
+  }
+}
+
+export function formatTurnItemBody(item: OrchestrationV2TurnItem): {
+  readonly role: FormattedTurnItem["role"];
+  readonly label: string;
+  readonly body: string;
+  readonly meta?: string;
+} {
   switch (item.type) {
     case "user_message":
       return {
-        ...base,
         role: "user",
         label: "User",
         body: item.text || "(empty user message)",
       };
     case "assistant_message":
       return {
-        ...base,
         role: "assistant",
         label: item.phase ? `Assistant (${item.phase})` : "Assistant",
         body: item.text || "(empty assistant message)",
       };
     case "reasoning":
       return {
-        ...base,
         role: "thinking",
         label: "Thinking",
         body: item.text || "(empty reasoning)",
@@ -197,9 +205,12 @@ export function formatTurnItem(
     case "command_execution": {
       const parts = [`$ ${item.input}`];
       if (item.exitCode !== undefined) parts.push(`exit=${item.exitCode}`);
-      if (item.output) parts.push(item.output);
+      if (item.output) {
+        parts.push(item.output);
+      } else if (item.outputOmitted) {
+        parts.push("[output withheld on wire — click Expand to fetch full output]");
+      }
       return {
-        ...base,
         role: "tool",
         label: item.description ? `Command: ${item.description}` : "Command",
         body: parts.join("\n"),
@@ -215,17 +226,28 @@ export function formatTurnItem(
       ]
         .filter(Boolean)
         .join(" ");
-      const diff = item.diffStr ?? item.newStr ?? "";
+      const sections: string[] = [summary];
+      if (item.changes && item.changes.length > 0) {
+        sections.push(
+          item.changes
+            .map((c) => `  ${c.operation}: ${c.oldPath ? `${c.oldPath} -> ${c.path}` : c.path}`)
+            .join("\n"),
+        );
+      }
+      if (item.diffStr) {
+        sections.push(item.diffStr);
+      } else if (item.oldStr !== undefined || item.newStr !== undefined) {
+        if (item.oldStr) sections.push(`--- OLD ---\n${item.oldStr}`);
+        if (item.newStr) sections.push(`+++ NEW +++\n${item.newStr}`);
+      }
       return {
-        ...base,
         role: "tool",
         label: `File: ${item.fileName}`,
-        body: diff ? `${summary}\n${diff}` : summary,
+        body: sections.join("\n\n"),
       };
     }
     case "file_search":
       return {
-        ...base,
         role: "tool",
         label: `File search${item.pattern ? `: ${item.pattern}` : ""}`,
         body: item.results
@@ -234,7 +256,6 @@ export function formatTurnItem(
       };
     case "web_search":
       return {
-        ...base,
         role: "tool",
         label: "Web search",
         body: [
@@ -246,19 +267,21 @@ export function formatTurnItem(
       };
     case "dynamic_tool":
       return {
-        ...base,
         role: "tool",
         label: `Tool: ${item.toolName ?? "unknown"}`,
         body: [
           `Input: ${stringifyUnknown(item.input)}`,
-          item.output !== undefined ? `Output: ${stringifyUnknown(item.output)}` : "",
+          item.output !== undefined
+            ? `Output: ${stringifyUnknown(item.output)}`
+            : item.outputOmitted
+              ? "Output: [withheld on wire — click Expand to fetch full output]"
+              : "",
         ]
           .filter(Boolean)
           .join("\n"),
       };
     case "subagent":
       return {
-        ...base,
         role: "tool",
         label: `Subagent (${item.providerInstanceId})`,
         body: [
@@ -270,49 +293,69 @@ export function formatTurnItem(
       };
     case "todo_list":
       return {
-        ...base,
         role: "system",
         label: "Todo list",
-        body: item.steps
-          .map((s) => `[${s.status}] ${s.step}`)
-          .join("\n"),
+        body: item.steps.map((s) => `[${s.status}] ${s.step}`).join("\n"),
       };
     case "proposed_plan":
       return {
-        ...base,
         role: "assistant",
         label: "Proposed plan",
         body: item.markdown,
       };
     case "compaction":
       return {
-        ...base,
         role: "system",
         label: "Compaction",
         body: item.summary ?? "Context compacted",
       };
     case "error":
       return {
-        ...base,
         role: "system",
         label: "Error",
         body: item.failure.message,
       };
     case "system_notice":
       return {
-        ...base,
         role: "system",
         label: "Notice",
         body: item.message,
       };
     default:
       return {
-        ...base,
         role: "system",
         label: item.type,
         body: stringifyUnknown(item),
       };
   }
+}
+
+export function formatTurnItem(
+  row: OrchestrationV2ProjectedTurnItem,
+  index: number,
+): FormattedTurnItem {
+  const item = row.item;
+  const startedAtMs = toEpochMs(item.startedAt);
+  const completedAtMs = toEpochMs(item.completedAt);
+  const updatedAtMs = toEpochMs(item.updatedAt);
+  const timestampMs = startedAtMs ?? updatedAtMs ?? completedAtMs;
+  const durationMs =
+    startedAtMs !== null && completedAtMs !== null && completedAtMs >= startedAtMs
+      ? completedAtMs - startedAtMs
+      : null;
+  const formatted = formatTurnItemBody(item);
+  return {
+    index,
+    position: row.position,
+    id: String(row.sourceItemId),
+    rawItemId: row.sourceItemId,
+    sourceThreadId: row.sourceThreadId,
+    type: item.type,
+    timestampMs,
+    durationMs,
+    hasOmittedBody: detectOmittedBody(item),
+    ...formatted,
+  };
 }
 
 export function renderTreeForPrompt(

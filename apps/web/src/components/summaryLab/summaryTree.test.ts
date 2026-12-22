@@ -88,9 +88,9 @@ describe("summaryTree delta engine", () => {
 
   it("builds a prompt with sliding recent context and new items", () => {
     const items: FormattedTurnItem[] = [
-      { index: 0, position: 0, id: "i0", type: "user_message", role: "user", label: "User", body: "Build tree", timestampMs: null, durationMs: null },
-      { index: 1, position: 1, id: "i1", type: "reasoning", role: "thinking", label: "Thinking", body: "Plan it", timestampMs: null, durationMs: null },
-      { index: 2, position: 2, id: "i2", type: "assistant_message", role: "assistant", label: "Assistant", body: "Done", timestampMs: null, durationMs: null },
+      { index: 0, position: 0, id: "i0", rawItemId: "i0" as never, sourceThreadId: "t0" as never, type: "user_message", role: "user", label: "User", body: "Build tree", timestampMs: null, durationMs: null, hasOmittedBody: false },
+      { index: 1, position: 1, id: "i1", rawItemId: "i1" as never, sourceThreadId: "t0" as never, type: "reasoning", role: "thinking", label: "Thinking", body: "Plan it", timestampMs: null, durationMs: null, hasOmittedBody: false },
+      { index: 2, position: 2, id: "i2", rawItemId: "i2" as never, sourceThreadId: "t0" as never, type: "assistant_message", role: "assistant", label: "Assistant", body: "Done", timestampMs: null, durationMs: null, hasOmittedBody: false },
     ];
     const prompt = buildSummarizerPrompt({
       systemPrompt: DEFAULT_SYSTEM_PROMPT,
