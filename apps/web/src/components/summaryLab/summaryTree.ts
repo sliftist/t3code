@@ -421,6 +421,7 @@ export function buildSummarizerPrompt(input: {
   readonly allItems: ReadonlyArray<FormattedTurnItem>;
   readonly fromIndex: number;
   readonly toIndex: number;
+  readonly minContextIndex?: number;
   readonly recentContextCount: number;
   readonly pruneDoneAfterSteps: number;
   readonly maxItemChars: number;
@@ -433,7 +434,8 @@ export function buildSummarizerPrompt(input: {
     return true;
   };
 
-  const recentStart = Math.max(0, input.fromIndex - input.recentContextCount);
+  const floorIndex = Math.max(0, input.minContextIndex ?? 0);
+  const recentStart = Math.max(floorIndex, input.fromIndex - input.recentContextCount);
   const recentItems = input.allItems.slice(recentStart, input.fromIndex).filter(filterItem);
   const newItems = input.allItems.slice(input.fromIndex, input.toIndex + 1).filter(filterItem);
 

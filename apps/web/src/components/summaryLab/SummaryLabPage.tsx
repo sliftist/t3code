@@ -102,6 +102,7 @@ type RightTab = "tree" | "prompts" | "critic";
 
 interface SavedThreadSession {
   readonly tree: SummaryTreeState;
+  readonly startIndex: number;
   readonly cursorIndex: number;
   readonly stepLogs: ReadonlyArray<StepLogEntry>;
   readonly criticMessages: ReadonlyArray<CriticMessage>;
@@ -142,6 +143,7 @@ function readThreadSession(threadKey: string): SavedThreadSession | null {
     if (!parsed || typeof parsed !== "object" || !parsed.tree) return null;
     return {
       tree: parsed.tree,
+      startIndex: typeof parsed.startIndex === "number" ? parsed.startIndex : 0,
       cursorIndex: typeof parsed.cursorIndex === "number" ? parsed.cursorIndex : 0,
       stepLogs: Array.isArray(parsed.stepLogs) ? parsed.stepLogs : [],
       criticMessages: Array.isArray(parsed.criticMessages) ? parsed.criticMessages : [],
@@ -335,20 +337,24 @@ const VIEW_PAGE_SIZE = 60;
 const TranscriptItemCard = memo(function TranscriptItemCard({
   item,
   environmentId,
+  isBeforeStart,
   isSummarized,
   isInNextChunk,
   isHighlighted,
   isRunning,
   cursorIndex,
+  onStartHere,
   onSummarizeTo,
 }: {
   readonly item: FormattedTurnItem;
   readonly environmentId: EnvironmentId | null;
+  readonly isBeforeStart: boolean;
   readonly isSummarized: boolean;
   readonly isInNextChunk: boolean;
   readonly isHighlighted: boolean;
   readonly isRunning: boolean;
   readonly cursorIndex: number;
+  readonly onStartHere: (index: number) => void;
   readonly onSummarizeTo: (index: number) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -382,11 +388,13 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
         style.bg,
         isHighlighted
           ? "border-sky-400 ring-1 ring-sky-400/50"
-          : isSummarized
-            ? "border-l-2 border-border/60 border-l-emerald-500/70"
-            : isInNextChunk
-              ? "border-l-2 border-sky-500/40 border-l-sky-400"
-              : "border-border/50 opacity-75",
+          : isBeforeStart
+            ? "border-border/40 opacity-50"
+            : isSummarized
+              ? "border-l-2 border-border/60 border-l-emerald-500/70"
+              : isInNextChunk
+                ? "border-l-2 border-sky-500/40 border-l-sky-400"
+                : "border-border/50 opacity-75",
       )}
     >
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
@@ -423,7 +431,9 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
             truncated
           </span>
         ) : null}
-        {isSummarized ? (
+        {isBeforeStart ? (
+          <span className="text-[10px] text-muted-foreground">before start</span>
+        ) : isSummarized ? (
           <span className="text-[10px] text-emerald-400">summarized</span>
         ) : isInNextChunk ? (
           <span className="text-[10px] text-sky-400">next chunk</span>
@@ -452,7 +462,17 @@ const TranscriptItemCard = memo(function TranscriptItemCard({
               {expanded ? "Collapse" : item.hasOmittedBody ? "Fetch full" : "Expand"}
             </button>
           ) : null}
-          {!isSummarized && !isRunning ? (
+          {!isRunning ? (
+            <button
+              type="button"
+              title={`Reset the summary tree and start summarizing from item #${item.index} (ignores earlier items)`}
+              onClick={() => onStartHere(item.index)}
+              className="rounded border border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:border-amber-500/50 hover:text-amber-300"
+            >
+              Start here
+            </button>
+          ) : null}
+          {!isBeforeStart && !isSummarized && !isRunning ? (
             <button
               type="button"
               title={`Immediately run the summarizer in chunks from #${cursorIndex} through #${item.index}`}
@@ -666,13 +686,24 @@ export function SummaryLabPage() {
   const summarizerModel = modelOptions.find((o) => o.key === summarizerModelKey) ?? null;
   const criticModel = modelOptions.find((o) => o.key === criticModelKey) ?? null;
 
-  // Summarizer state (restored from sessionStorage per thread)
+  // Summarizer state (restored from sessionStorage per thread, with optional URL ?start= override)
+  const urlStartIndex = readIntParam(initialParams, "start", -1, 0, 1_000_000);
   const [tree, setTree] = useState<SummaryTreeState>(
     () => readThreadSession(selectedThreadKey)?.tree ?? EMPTY_SUMMARY_TREE,
   );
-  const [cursorIndex, setCursorIndex] = useState<number>(
-    () => readThreadSession(selectedThreadKey)?.cursorIndex ?? 0,
-  ); // next unsummarized item index
+  const [startIndex, setStartIndex] = useState<number>(() =>
+    urlStartIndex >= 0
+      ? urlStartIndex
+      : (readThreadSession(selectedThreadKey)?.startIndex ?? 0),
+  );
+  const [cursorIndex, setCursorIndex] = useState<number>(() => {
+    const saved = readThreadSession(selectedThreadKey);
+    if (saved) return Math.max(saved.cursorIndex, urlStartIndex >= 0 ? urlStartIndex : saved.startIndex);
+    return urlStartIndex >= 0 ? urlStartIndex : 0;
+  }); // next unsummarized item index
+  const [startInput, setStartInput] = useState<string>(() =>
+    String(urlStartIndex >= 0 ? urlStartIndex : (readThreadSession(selectedThreadKey)?.startIndex ?? 0)),
+  );
   const [chunkSize, setChunkSize] = useState<number>(() =>
     readIntParam(initialParams, "chunk", 5, 1, 100),
   );
@@ -736,6 +767,7 @@ export function SummaryLabPage() {
     if (selectedThreadKey) params.set("thread", selectedThreadKey);
     if (summarizerModelKey) params.set("model", summarizerModelKey);
     if (criticModelKey) params.set("critic", criticModelKey);
+    if (startIndex > 0) params.set("start", String(startIndex));
     if (chunkSize !== 5) params.set("chunk", String(chunkSize));
     if (rightTab !== "tree") params.set("tab", rightTab);
     if (recentContextCount !== 4) params.set("recent", String(recentContextCount));
@@ -755,6 +787,7 @@ export function SummaryLabPage() {
     selectedThreadKey,
     summarizerModelKey,
     criticModelKey,
+    startIndex,
     chunkSize,
     rightTab,
     recentContextCount,
@@ -781,24 +814,32 @@ export function SummaryLabPage() {
     if (!selectedThreadKey) return;
     writeThreadSession(selectedThreadKey, {
       tree,
+      startIndex,
       cursorIndex,
       stepLogs,
       criticMessages,
     });
-  }, [selectedThreadKey, tree, cursorIndex, stepLogs, criticMessages]);
+  }, [selectedThreadKey, tree, startIndex, cursorIndex, stepLogs, criticMessages]);
 
-  const resetSummarizer = () => {
+  const setSummarizationStart = (nextStart: number) => {
+    const clamped = Math.max(0, Math.round(nextStart));
     abortRef.current?.abort();
     abortRef.current = null;
     setIsRunning(false);
     setTree(EMPTY_SUMMARY_TREE);
-    setCursorIndex(0);
+    setStartIndex(clamped);
+    setCursorIndex(clamped);
+    setStartInput(String(clamped));
     setStepLogs([]);
     setRunError(null);
     setHighlightedRange(null);
     setInspectedStepIndex(null);
     setCriticMessages([]);
     clearThreadSession(selectedThreadKey);
+  };
+
+  const resetSummarizer = () => {
+    setSummarizationStart(startIndex);
   };
 
   // Restore saved session (or start fresh) when switching threads
@@ -815,12 +856,16 @@ export function SummaryLabPage() {
     const saved = readThreadSession(selectedThreadKey);
     if (saved) {
       setTree(saved.tree);
+      setStartIndex(saved.startIndex);
       setCursorIndex(saved.cursorIndex);
+      setStartInput(String(saved.startIndex));
       setStepLogs(saved.stepLogs);
       setCriticMessages(saved.criticMessages);
     } else {
       setTree(EMPTY_SUMMARY_TREE);
+      setStartIndex(0);
       setCursorIndex(0);
+      setStartInput("0");
       setStepLogs([]);
       setCriticMessages([]);
     }
@@ -839,6 +884,7 @@ export function SummaryLabPage() {
       allItems: formattedItems,
       fromIndex: cursorIndex,
       toIndex: nextChunkEnd,
+      minContextIndex: startIndex,
       recentContextCount,
       pruneDoneAfterSteps,
       maxItemChars,
@@ -852,6 +898,7 @@ export function SummaryLabPage() {
     formattedItems,
     cursorIndex,
     nextChunkEnd,
+    startIndex,
     recentContextCount,
     pruneDoneAfterSteps,
     maxItemChars,
@@ -876,6 +923,7 @@ export function SummaryLabPage() {
       allItems: formattedItems,
       fromIndex,
       toIndex,
+      minContextIndex: startIndex,
       recentContextCount,
       pruneDoneAfterSteps,
       maxItemChars,
@@ -956,7 +1004,7 @@ export function SummaryLabPage() {
     const nextHistory = [...criticMessages, userMsg];
     setCriticMessages(nextHistory);
     try {
-      const summarizedItems = formattedItems.slice(0, Math.max(cursorIndex, 1));
+      const summarizedItems = formattedItems.slice(startIndex, Math.max(cursorIndex, startIndex + 1));
       const prompt = buildCriticPrompt({
         tree,
         items: summarizedItems,
@@ -1130,6 +1178,29 @@ export function SummaryLabPage() {
 
         {/* Step controls */}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const num = Number(startInput);
+              if (Number.isFinite(num) && num >= 0) {
+                const target = Math.round(num);
+                setSummarizationStart(target);
+                jumpToItemIndex(target);
+              }
+            }}
+            className="flex items-center gap-1"
+            title="Item index where summarization starts (press Enter to reset tree and start from this item)"
+          >
+            <span className="text-[11px] text-muted-foreground">Start #:</span>
+            <input
+              type="number"
+              min={0}
+              value={startInput}
+              onChange={(e) => setStartInput(e.target.value)}
+              className="h-7 w-16 rounded border border-border/70 bg-background px-1.5 font-mono text-xs text-foreground outline-none focus:border-amber-500/60"
+            />
+          </form>
+
           <label
             className="flex items-center gap-1 text-[11px] text-muted-foreground"
             title="Number of conversation items sent to the summarizer in each model call"
@@ -1189,7 +1260,7 @@ export function SummaryLabPage() {
             type="button"
             size="xs"
             variant="ghost"
-            title="Clear the summary tree, delta history, evaluator chat, and reset cursor back to item #0"
+            title={`Clear the summary tree, delta history, evaluator chat, and reset cursor back to Start #${startIndex}`}
             onClick={resetSummarizer}
           >
             <RotateCcwIcon className="mr-1 size-3" />
@@ -1204,7 +1275,8 @@ export function SummaryLabPage() {
           <span>
             Summarized:{" "}
             <strong className="text-foreground">
-              {cursorIndex} / {formattedItems.length}
+              {startIndex > 0 ? `#${startIndex}→#${cursorIndex}` : cursorIndex} /{" "}
+              {formattedItems.length}
             </strong>{" "}
             loaded{unloadedOlderCount > 0 ? ` (${totalVisibleInThread} total)` : ""} ·{" "}
             {tree.stepCount} steps, {tree.nodes.length} nodes
@@ -1416,7 +1488,8 @@ export function SummaryLabPage() {
                   key={`${item.id}-${item.index}`}
                   item={item}
                   environmentId={selectedRef?.environmentId ?? null}
-                  isSummarized={item.index < cursorIndex}
+                  isBeforeStart={item.index < startIndex}
+                  isSummarized={item.index >= startIndex && item.index < cursorIndex}
                   isInNextChunk={
                     item.index >= cursorIndex &&
                     item.index <= nextChunkEnd &&
@@ -1429,6 +1502,10 @@ export function SummaryLabPage() {
                   }
                   isRunning={isRunning}
                   cursorIndex={cursorIndex}
+                  onStartHere={(idx) => {
+                    setSummarizationStart(idx);
+                    jumpToItemIndex(idx);
+                  }}
                   onSummarizeTo={(idx) => void handleStepTo(idx)}
                 />
               ))
