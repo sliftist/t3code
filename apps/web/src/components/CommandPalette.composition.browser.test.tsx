@@ -14,6 +14,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
+import { threadEnvironment } from "../state/threads";
 
 const createdProject = {
   _tag: "Success",
@@ -30,6 +31,8 @@ const scopes = vi.hoisted(() => ({
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
   moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
+  launchEmpty: vi.fn(),
+  pinSplitThread: vi.fn(),
   openDraft: vi.fn<(projectRef?: ReturnType<typeof scopeProjectRef>) => Promise<void>>(),
   addProject:
     vi.fn<
@@ -48,6 +51,8 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.browse.mockClear();
   scopes.moveWorkspace.mockClear();
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
+  scopes.launchEmpty.mockReset().mockResolvedValue({ _tag: "Success" });
+  scopes.pinSplitThread.mockClear();
   scopes.openDraft.mockReset().mockResolvedValue(undefined);
   scopes.addProject.mockReset().mockResolvedValue({
     _tag: "Success",
@@ -90,6 +95,14 @@ vi.mock("../hooks/useHandleNewThread", () => ({
 }));
 vi.mock("../hooks/useOpenPanelPullRequestUrl", () => ({ useOpenPanelPullRequestUrl: () => null }));
 vi.mock("../connection/useDesktopLocalBootstraps", () => ({ useDesktopLocalBootstraps: () => [] }));
+vi.mock("../providerInstances", async (original) => ({
+  ...(await original<typeof import("../providerInstances")>()),
+  resolveDefaultProviderModelSelection: () => ({ instanceId: "codex", model: "gpt-6.3-astra" }),
+}));
+vi.mock("../splitPaneStore", async (original) => ({
+  ...(await original<typeof import("../splitPaneStore")>()),
+  pinSplitThread: scopes.pinSplitThread,
+}));
 vi.mock("../state/use-atom-command", () => ({
   // The add-project destination step starts a clone and follows its project id.
   useAtomCommand: (command: unknown) =>
@@ -97,9 +110,11 @@ vi.mock("../state/use-atom-command", () => ({
       ? scopes.createNewProject
       : command === projectEnvironment.create
         ? scopes.addProject
-        : command === projectEnvironment.moveThreadWorkspace
-          ? scopes.moveWorkspace
-          : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
+        : command === threadEnvironment.launchEmpty
+          ? scopes.launchEmpty
+          : command === projectEnvironment.moveThreadWorkspace
+            ? scopes.moveWorkspace
+            : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   // Doubles as the add-project folder scan, which finds nothing to track.
@@ -200,6 +215,23 @@ async function submitProjectAdd(source: string, input: string, draftId?: DraftId
 
 const environmentId = EnvironmentId.make("local");
 
+it("opens directly at the chosen machine's folder picker", async () => {
+  setup();
+  scopes.hasRemote = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+  await act(() =>
+    openCommandPalette({
+      open: "add-project",
+      browse: true,
+      environmentId: EnvironmentId.make("remote"),
+    }),
+  );
+
+  await expect.element(page.getByRole("combobox")).toHaveValue("/remote/");
+  await expect.element(page.getByText("app", { exact: true })).toBeVisible();
+});
+
 it("rejects a picked POSIX folder whose name ends in a space instead of adding its sibling", async () => {
   setup();
   scopes.projects = [
@@ -271,7 +303,7 @@ it.each([
       reply?.resolve();
       await reply?.promise;
     });
-    expect(scopes.openDraft).toHaveBeenCalledTimes(opens);
+    expect(scopes.pinSplitThread).toHaveBeenCalledTimes(opens);
   }
   const creates = scopes.addProject.mock.calls.map(([command]) => command);
   expect(creates.map((command) => [command?.environmentId, command?.input.workspaceRoot])).toEqual([
@@ -281,7 +313,13 @@ it.each([
   const opened = creates.find(
     (command) => command?.input.workspaceRoot === `/workspace/${row.opens}`,
   );
-  expect(scopes.openDraft).toHaveBeenLastCalledWith(
-    expect.objectContaining({ environmentId, projectId: opened?.input.projectId }),
-  );
+  expect(scopes.launchEmpty).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    input: expect.objectContaining({ projectId: opened?.input.projectId }),
+  });
+  expect(scopes.pinSplitThread).toHaveBeenCalledExactlyOnceWith({
+    environmentId,
+    threadId: scopes.launchEmpty.mock.calls[0]?.[0].input.threadId,
+  });
+  expect(scopes.openDraft).not.toHaveBeenCalled();
 });
