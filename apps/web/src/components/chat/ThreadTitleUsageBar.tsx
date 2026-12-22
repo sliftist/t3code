@@ -218,7 +218,11 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
 
   const weeklyCompactions = countThreadCompactions(compactionHistory, stats.weeklyStartMs);
   const recentCompactions = countThreadCompactions(compactionHistory, stats.recentStartMs);
-  if (!stats.hasActivity && !weeklyCompactions && !recentCompactions) return null;
+  if (!stats.hasActivity && weeklyCompactions === null && recentCompactions === null) return null;
+
+  const unavailable = gt`Unavailable`;
+  const weeklyCompactionLabel = weeklyCompactions?.toLocaleString(locale) ?? unavailable;
+  const recentCompactionLabel = recentCompactions?.toLocaleString(locale) ?? unavailable;
 
   const weeklyWeightedText = formatContextWindowTokens(
     Math.round(stats.weekly.weightedTokens),
@@ -278,18 +282,14 @@ export const ThreadTitleUsageBar = memo(function ThreadTitleUsageBar({
           <span className="text-muted-foreground">
             {gt`Tokens (week): ${{ breakdown: tokenBreakdown }}`}
           </span>
-          {weeklyCompactions !== null ? (
-            <span className="text-muted-foreground">
-              {gt`Compactions (week): ${{ count: weeklyCompactions.toLocaleString(locale) }}`}
-            </span>
-          ) : null}
-          {recentCompactions !== null ? (
-            <span className="text-muted-foreground">
-              {stats.recentPeriodKind === "session"
-                ? gt`Compactions (this 5h period): ${{ count: recentCompactions.toLocaleString(locale) }}`
-                : gt`Compactions (today): ${{ count: recentCompactions.toLocaleString(locale) }}`}
-            </span>
-          ) : null}
+          <span className="text-muted-foreground">
+            {gt`Compactions (week): ${{ count: weeklyCompactionLabel }}`}
+          </span>
+          <span className="text-muted-foreground">
+            {stats.recentPeriodKind === "session"
+              ? gt`Compactions (this 5h period): ${{ count: recentCompactionLabel }}`
+              : gt`Compactions (today): ${{ count: recentCompactionLabel }}`}
+          </span>
           <span className="border-t border-border/60 pt-0.5 text-muted-foreground">
             {basisNote}
           </span>
