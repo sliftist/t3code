@@ -84,7 +84,8 @@ function ChatRouteLayout() {
       <div
         className={
           showSplitPanes
-            ? "flex h-svh min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden md:h-dvh"
+            ? // Panes are narrow next to the window, so each one uses its whole width.
+              "flex h-svh min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden md:h-dvh [--chat-content-max-width:100%] [--chat-lane-padding:0.5rem]"
             : "contents"
         }
       >
@@ -151,7 +152,7 @@ function ChatRouteLayout() {
               <div
                 key={`split-col-${columnIndex}`}
                 className={cn(
-                  "flex h-full min-h-0 min-w-[360px] flex-1 flex-col overflow-hidden bg-background",
+                  "flex h-full min-h-0 min-w-[360px] flex-1 flex-col overflow-hidden bg-background [--workspace-gutter-end:0.5rem] [--workspace-gutter-start:0.5rem]",
                   (!hideMainPane || columnIndex > 0) && "border-l border-border",
                 )}
               >

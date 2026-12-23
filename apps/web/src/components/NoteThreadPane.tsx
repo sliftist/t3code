@@ -650,7 +650,7 @@ export function NoteThreadPane({
           </EmptyHeader>
         </Empty>
       ) : previewMode ? (
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm text-foreground">
+        <div className="min-h-0 flex-1 overflow-y-auto p-2 text-sm text-foreground">
           {content.trim().length > 0 ? (
             <ChatMarkdown text={content} cwd={undefined} />
           ) : (
