@@ -249,6 +249,12 @@ export interface StepFolds {
 
 export const DEFAULT_FOLDS: StepFolds = { all: null, steps: {} };
 
+/** Being worked on, then open, then finished. Only top-level steps are claimed. */
+function stepSection(step: SharedPlanStep, isTop: boolean): number {
+  if (step.finished !== undefined) return 2;
+  return (isTop ? step.claim : step.started) === undefined ? 1 : 0;
+}
+
 export function StepList({
   plan,
   steps,
@@ -264,21 +270,28 @@ export function StepList({
   readonly onFold: (folds: StepFolds) => void;
   readonly onEdit: (target: PlanTextTarget) => void;
 }) {
+  const isTop = under === undefined;
+  // Only shown this way: within a section, steps keep the plan's own order.
+  const sections = [0, 1, 2].map((section) =>
+    steps.filter((step) => stepSection(step, isTop) === section),
+  );
   return (
     <div className="@container flex flex-col">
-      {steps.map((step, index) => (
-        <StepRow
-          key={step.name}
-          plan={plan}
-          step={step}
-          isTop={under === undefined}
-          previous={steps[index - 1]?.name}
-          next={steps[index + 1]?.name}
-          folds={folds}
-          onFold={onFold}
-          onEdit={onEdit}
-        />
-      ))}
+      {sections.flatMap((section) =>
+        section.map((step, index) => (
+          <StepRow
+            key={step.name}
+            plan={plan}
+            step={step}
+            isTop={isTop}
+            previous={section[index - 1]?.name}
+            next={section[index + 1]?.name}
+            folds={folds}
+            onFold={onFold}
+            onEdit={onEdit}
+          />
+        )),
+      )}
       {under === undefined ? (
         <div className="pt-2">
           <Button
