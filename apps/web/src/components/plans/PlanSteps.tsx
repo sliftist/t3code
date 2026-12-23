@@ -249,10 +249,10 @@ export interface StepFolds {
 
 export const DEFAULT_FOLDS: StepFolds = { all: null, steps: {} };
 
-/** Being worked on, then open, then finished. Only top-level steps are claimed. */
-function stepSection(step: SharedPlanStep, isTop: boolean): number {
+/** In progress, then not started, then finished, as each step's icon shows it. */
+function stepSection(step: SharedPlanStep): number {
   if (step.finished !== undefined) return 2;
-  return (isTop ? step.claim : step.started) === undefined ? 1 : 0;
+  return step.started === undefined ? 1 : 0;
 }
 
 export function StepList({
@@ -273,7 +273,7 @@ export function StepList({
   const isTop = under === undefined;
   // Only shown this way: within a section, steps keep the plan's own order.
   const sections = [0, 1, 2].map((section) =>
-    steps.filter((step) => stepSection(step, isTop) === section),
+    steps.filter((step) => stepSection(step) === section),
   );
   return (
     <div className="@container flex flex-col">
