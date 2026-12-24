@@ -1,3 +1,19 @@
+import {
+  closestCenter,
+  DndContext,
+  type DragEndEvent,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import {
+  arrayMove,
+  SortableContext,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useNavigate } from "@tanstack/react-router";
 import type {
   SharedPlan,
@@ -15,6 +31,7 @@ import {
   ChevronRightIcon,
   CircleIcon,
   CornerDownRightIcon,
+  GripVerticalIcon,
   PencilIcon,
   PlayIcon,
   PlusIcon,
@@ -270,28 +287,20 @@ export function StepList({
   readonly onFold: (folds: StepFolds) => void;
   readonly onEdit: (target: PlanTextTarget) => void;
 }) {
-  const isTop = under === undefined;
-  // Only shown this way: within a section, steps keep the plan's own order.
-  const sections = [0, 1, 2].map((section) =>
-    steps.filter((step) => stepSection(step) === section),
-  );
   return (
     <div className="@container flex flex-col">
-      {sections.flatMap((section) =>
-        section.map((step, index) => (
-          <StepRow
-            key={step.name}
-            plan={plan}
-            step={step}
-            isTop={isTop}
-            previous={section[index - 1]?.name}
-            next={section[index + 1]?.name}
-            folds={folds}
-            onFold={onFold}
-            onEdit={onEdit}
-          />
-        )),
-      )}
+      {/* Only shown this way: within a section, steps keep the plan's own order. */}
+      {[0, 1, 2].map((section) => (
+        <StepSection
+          key={section}
+          plan={plan}
+          steps={steps.filter((step) => stepSection(step) === section)}
+          isTop={under === undefined}
+          folds={folds}
+          onFold={onFold}
+          onEdit={onEdit}
+        />
+      ))}
       {under === undefined ? (
         <div className="pt-2">
           <Button
@@ -306,6 +315,75 @@ export function StepList({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** The steps of one list in the same state. They are dragged into order by their grips. */
+function StepSection({
+  plan,
+  steps,
+  isTop,
+  folds,
+  onFold,
+  onEdit,
+}: {
+  readonly plan: SharedPlan;
+  readonly steps: readonly SharedPlanStep[];
+  readonly isTop: boolean;
+  readonly folds: StepFolds;
+  readonly onFold: (folds: StepFolds) => void;
+  readonly onEdit: (target: PlanTextTarget) => void;
+}) {
+  // The dropped order, shown until the server has it, so that the step does not jump back first.
+  const [dropped, setDropped] = useState<readonly string[] | null>(null);
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const shown =
+    dropped === null
+      ? steps
+      : steps.toSorted((left, right) => dropped.indexOf(left.name) - dropped.indexOf(right.name));
+  const names = shown.map((step) => step.name);
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    if (over === null || active.id === over.id) return;
+    const from = names.indexOf(String(active.id));
+    const to = names.indexOf(String(over.id));
+    if (from === -1 || to === -1) return;
+    const target = names[to]!;
+    setDropped(arrayMove(names, from, to));
+    report(
+      changeSharedPlan({
+        action: "move_step",
+        plan: plan.id,
+        step: names[from]!,
+        ...(from < to ? { after: target } : { before: target }),
+      }).finally(() => setDropped(null)),
+    );
+  };
+  if (steps.length === 0) return null;
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+      onDragEnd={handleDragEnd}
+    >
+      <SortableContext items={names} strategy={verticalListSortingStrategy}>
+        <div className="flex flex-col">
+          {shown.map((step, index) => (
+            <StepRow
+              key={step.name}
+              plan={plan}
+              step={step}
+              isTop={isTop}
+              previous={names[index - 1]}
+              next={names[index + 1]}
+              folds={folds}
+              onFold={onFold}
+              onEdit={onEdit}
+            />
+          ))}
+        </div>
+      </SortableContext>
+    </DndContext>
   );
 }
 
@@ -340,6 +418,8 @@ function StepRow({
   const gt = useGT();
   const [finishing, setFinishing] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
+    useSortable({ id: step.name });
   const done = step.finished !== undefined;
   const active = !done && step.started !== undefined;
   // Finished work, and top-level steps nobody works on, are folded until asked for.
@@ -351,7 +431,15 @@ function StepRow({
     report(changeSharedPlan({ ...fields, plan: plan.id, step: step.name }));
 
   return (
-    <div className={cn("relative py-1.5 pl-2.5", isTop && "border-b border-b-border/50")}>
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={cn(
+        "relative py-1.5 pl-2.5",
+        isTop && "border-b border-b-border/50",
+        isDragging && "z-10 rounded-md bg-background shadow-lg ring-1 ring-border",
+      )}
+    >
       <span
         aria-hidden
         className={cn(
@@ -360,6 +448,18 @@ function StepRow({
         )}
       />
       <div className="group/row flex min-w-0 items-start gap-1.5">
+        {/* The keyboard moves a step with its Move up and Move down buttons. */}
+        <span
+          ref={setActivatorNodeRef}
+          {...listeners}
+          aria-hidden
+          className={cn(
+            "-mx-1 -my-1 grid w-5 shrink-0 cursor-grab touch-none place-items-center self-stretch rounded text-muted-foreground/60 hover:bg-accent hover:text-foreground active:cursor-grabbing",
+            previous === undefined && next === undefined && "invisible",
+          )}
+        >
+          <GripVerticalIcon className="size-4" />
+        </span>
         <button
           type="button"
           aria-expanded={!isFolded}
