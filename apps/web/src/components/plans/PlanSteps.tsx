@@ -397,6 +397,22 @@ export const countFinished = (steps: readonly SharedPlanStep[]): number =>
 const countSteps = (steps: readonly SharedPlanStep[]): number =>
   steps.reduce((count, step) => count + 1 + countSteps(step.steps), 0);
 
+/** Capabilities are pink, features blue, anything else gray; what is missing is in a box. */
+function classNameOfUse({ kind, missing }: StepUse): string {
+  const box = "rounded border px-1.5 text-xs font-medium";
+  if (kind === "cap") {
+    return missing
+      ? cn(box, "border-capability/50 bg-capability/15 text-capability-foreground")
+      : "text-capability-foreground/70";
+  }
+  if (kind === "feat") {
+    return missing
+      ? cn(box, "border-info/50 bg-info/15 text-info-foreground")
+      : "text-info-foreground/70";
+  }
+  return missing ? cn(box, "border-border bg-secondary text-foreground") : "text-muted-foreground";
+}
+
 /** What a step uses, under its title: what is still missing stands out, what is there does not. */
 function StepUses({ uses, done }: { readonly uses: readonly StepUse[]; readonly done: boolean }) {
   if (uses.length === 0) return null;
@@ -409,9 +425,7 @@ function StepUses({ uses, done }: { readonly uses: readonly StepUse[]; readonly 
           key={`${use.kind} ${use.name}`}
           className={cn(
             "inline-flex min-w-0 items-center gap-1 wrap-anywhere",
-            use.missing && !done
-              ? "rounded border border-info/50 bg-info/15 px-1.5 text-xs font-medium text-info-foreground"
-              : "text-muted-foreground/70",
+            done ? "text-muted-foreground/70" : classNameOfUse(use),
           )}
         >
           {use.missing ? (
