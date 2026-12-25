@@ -9,10 +9,10 @@ import {
 import { T, useGT } from "gt-react";
 import { useState, type KeyboardEvent } from "react";
 
-import { changeSharedPlan, latestSharedPlans } from "../../lib/sharedPlansApi";
+import { changeSharedPlan } from "../../lib/sharedPlansApi";
 import { Button } from "../ui/button";
+import { insertPlace } from "./insertPlace";
 import { parseStepName } from "./planStepName";
-import { placedAbove, useStepPlacements } from "./stepSections";
 
 /** What a text edit is of: the whole plan, one step with all under it, or new steps somewhere. */
 export type PlanTextTarget =
@@ -92,7 +92,6 @@ export function PlanTextEditor({
   const [text, setText] = useState(opened.text);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [, setPlacements] = useStepPlacements();
 
   const save = async () => {
     if (text !== opened.text) {
@@ -105,12 +104,14 @@ export function PlanTextEditor({
             ? text
             : target.kind === "step"
               ? planTextWithStep(opened.plan, target.step.name, text)
-              : planTextWithInsert(opened.plan, target, text),
+              : planTextWithInsert(
+                  opened.plan,
+                  (target.before === undefined
+                    ? undefined
+                    : insertPlace(opened.plan.steps, target.before)) ?? target,
+                  text,
+                ),
       });
-      if (target.kind === "insert" && target.before !== undefined) {
-        const { before } = target;
-        setPlacements((current) => placedAbove(opened.plan, latestSharedPlans(), before, current));
-      }
     }
     if (target.kind === "plan" && name.trim() !== opened.plan.name) {
       await changeSharedPlan({ action: "edit_plan", plan: plan.id, name });

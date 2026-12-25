@@ -85,9 +85,6 @@ function subscribe(listener: () => void): () => void {
 
 const snapshot = () => state;
 
-/** The plans as last read, which after a change are those with the change. */
-export const latestSharedPlans = (): readonly SharedPlan[] => state.plans;
-
 /** Every shared plan, kept current while anything shows them. */
 export function useSharedPlans(): SharedPlansState {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
