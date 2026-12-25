@@ -23,6 +23,7 @@ import {
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
+import { parseStepName } from "./planStepName";
 
 interface ThreadProps {
   readonly environmentId: EnvironmentId;
@@ -138,7 +139,7 @@ export function ClaimedStepsBar({ environmentId, threadId }: ThreadProps) {
             className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-left font-medium text-warning-foreground hover:underline"
           >
             <PlayIcon className="size-3 shrink-0" aria-hidden />
-            <span className="min-w-0 truncate">{step.name}</span>
+            <span className="min-w-0 truncate">{parseStepName(step.name).title}</span>
           </button>
         ))}
       </div>
@@ -158,7 +159,9 @@ export function ClaimedStepsBar({ environmentId, threadId }: ThreadProps) {
         className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-left font-medium text-muted-foreground opacity-65 transition-opacity hover:opacity-95 hover:underline"
       >
         <CheckIcon className="size-3 shrink-0 text-success" aria-hidden />
-        <span className="min-w-0 truncate line-through">{finished.step.name}</span>
+        <span className="min-w-0 truncate line-through">
+          {parseStepName(finished.step.name).title}
+        </span>
       </button>
     </div>
   );

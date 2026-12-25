@@ -11,6 +11,7 @@ import { useState, type KeyboardEvent } from "react";
 
 import { changeSharedPlan } from "../../lib/sharedPlansApi";
 import { Button } from "../ui/button";
+import { parseStepName } from "./planStepName";
 
 /** What a text edit is of: the whole plan, one step with all under it, or new steps somewhere. */
 export type PlanTextTarget =
@@ -162,11 +163,11 @@ export function PlanTextEditor({
         ) : (
           <span className="min-w-0 flex-1 truncate font-medium">
             {target.kind === "step"
-              ? target.step.name
+              ? parseStepName(target.step.name).title
               : target.before !== undefined
-                ? gt`New steps before ${{ step: target.before }}`
+                ? gt`New steps before ${{ step: parseStepName(target.before).title }}`
                 : target.under !== undefined
-                  ? gt`New steps under ${{ step: target.under }}`
+                  ? gt`New steps under ${{ step: parseStepName(target.under).title }}`
                   : gt`New steps at the end`}
           </span>
         )}

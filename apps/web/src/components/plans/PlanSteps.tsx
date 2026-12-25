@@ -51,6 +51,7 @@ import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import type { PlanTextTarget } from "./PlanTextEditor";
+import { parseStepName, type StepUse } from "./planStepName";
 
 const MINUTE = 60_000;
 
@@ -396,6 +397,39 @@ export const countFinished = (steps: readonly SharedPlanStep[]): number =>
 const countSteps = (steps: readonly SharedPlanStep[]): number =>
   steps.reduce((count, step) => count + 1 + countSteps(step.steps), 0);
 
+/** What a step uses, under its title: what is still missing stands out, what is there does not. */
+function StepUses({ uses, done }: { readonly uses: readonly StepUse[]; readonly done: boolean }) {
+  if (uses.length === 0) return null;
+  const missing = uses.filter((use) => use.missing);
+  const there = uses.filter((use) => !use.missing);
+  return (
+    <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-2xs">
+      {[...missing, ...there].map((use) => (
+        <span
+          key={`${use.kind} ${use.name}`}
+          className={cn(
+            "inline-flex min-w-0 items-center gap-1 wrap-anywhere",
+            use.missing && !done
+              ? "rounded border border-info/50 bg-info/15 px-1.5 text-xs font-medium text-info-foreground"
+              : "text-muted-foreground/70",
+          )}
+        >
+          {use.missing ? (
+            <b className="font-bold">NEED</b>
+          ) : (
+            <CheckIcon className="size-2.5 shrink-0" aria-label="YES" />
+          )}
+          {use.kind === undefined ? null : <span className="opacity-70">{use.kind}</span>}
+          <span>
+            {use.name}
+            {use.note === undefined ? "" : ` (${use.note})`}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function StepRow({
   plan,
   step,
@@ -420,6 +454,7 @@ function StepRow({
   const [removing, setRemoving] = useState(false);
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: step.name });
+  const { flags, uses, title } = parseStepName(step.name);
   const done = step.finished !== undefined;
   const active = !done && step.started !== undefined;
   // Finished work, and top-level steps nobody works on, are folded until asked for.
@@ -484,8 +519,22 @@ function StepRow({
           )}
         </span>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className={cn("wrap-anywhere", isTop ? "font-semibold" : "font-medium")}>
-            {step.name}
+          {flags.map((flag) => (
+            <span
+              key={flag}
+              className="rounded bg-destructive/15 px-1.5 text-2xs font-semibold text-destructive"
+            >
+              {flag}
+            </span>
+          ))}
+          <span
+            className={cn(
+              "wrap-anywhere",
+              isTop ? "text-base leading-snug font-semibold" : "font-medium",
+              done ? "text-muted-foreground" : "text-foreground",
+            )}
+          >
+            {title}
           </span>
           {step.claim === undefined ? null : (
             <>
@@ -516,6 +565,7 @@ function StepRow({
               {gt`${{ count: countSteps(step.steps) }} steps under it`}
             </span>
           ) : null}
+          <StepUses uses={uses} done={done} />
         </div>
         <div
           className={cn(
