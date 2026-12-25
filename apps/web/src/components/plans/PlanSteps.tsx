@@ -52,6 +52,7 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import type { PlanTextTarget } from "./PlanTextEditor";
 import { parseStepName, type StepUse } from "./planStepName";
+import { stepSection, useStepPlacements } from "./stepSections";
 
 const MINUTE = 60_000;
 
@@ -267,12 +268,6 @@ export interface StepFolds {
 
 export const DEFAULT_FOLDS: StepFolds = { all: null, steps: {} };
 
-/** In progress, then not started, then finished, as each step's icon shows it. */
-function stepSection(step: SharedPlanStep): number {
-  if (step.finished !== undefined) return 2;
-  return step.started === undefined ? 1 : 0;
-}
-
 export function StepList({
   plan,
   steps,
@@ -288,6 +283,7 @@ export function StepList({
   readonly onFold: (folds: StepFolds) => void;
   readonly onEdit: (target: PlanTextTarget) => void;
 }) {
+  const [placements] = useStepPlacements();
   return (
     <div className="@container flex flex-col">
       {/* Only shown this way: within a section, steps keep the plan's own order. */}
@@ -295,7 +291,7 @@ export function StepList({
         <StepSection
           key={section}
           plan={plan}
-          steps={steps.filter((step) => stepSection(step) === section)}
+          steps={steps.filter((step) => stepSection(step, steps, placements) === section)}
           isTop={under === undefined}
           folds={folds}
           onFold={onFold}
