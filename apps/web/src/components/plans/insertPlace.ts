@@ -9,9 +9,9 @@ const isOpen = (step: SharedPlanStep) => step.finished === undefined && step.sta
 
 /**
  * Where new steps go in the plan so that they are shown as close above the step named `name` as
- * they can be. The page shows steps in progress first, then those not started, then the finished
- * ones, and a new step is not started: above one in progress it is the first of its kind, above a
- * finished one the last.
+ * they can be. The page shows assigned steps and those in progress first, then those not started,
+ * then the finished ones, and a new step is not started: above one of the first it is the first of
+ * its kind, above a finished one the last.
  */
 export function insertPlace(
   steps: readonly SharedPlanStep[],

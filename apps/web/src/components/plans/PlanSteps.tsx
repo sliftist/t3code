@@ -267,11 +267,22 @@ export interface StepFolds {
 
 export const DEFAULT_FOLDS: StepFolds = { all: null, steps: {} };
 
-/** In progress, then not started, then finished, as each step's icon shows it. */
-function stepSection(step: SharedPlanStep): number {
-  if (step.finished !== undefined) return 2;
-  return step.started === undefined ? 1 : 0;
+/** In the order they are shown. Assigned is a step that a thread has claimed. */
+const STEP_STATES = ["assigned", "started", "open", "done"] as const;
+type StepState = (typeof STEP_STATES)[number];
+
+function stepState(step: SharedPlanStep): StepState {
+  if (step.finished !== undefined) return "done";
+  if (step.claim !== undefined) return "assigned";
+  return step.started === undefined ? "open" : "started";
 }
+
+const STATE_LINE: Record<StepState, string> = {
+  assigned: "bg-assigned",
+  started: "bg-warning",
+  open: "bg-border",
+  done: "bg-success",
+};
 
 export function StepList({
   plan,
@@ -291,11 +302,11 @@ export function StepList({
   return (
     <div className="@container flex flex-col">
       {/* Only shown this way: within a section, steps keep the plan's own order. */}
-      {[0, 1, 2].map((section) => (
+      {STEP_STATES.map((state) => (
         <StepSection
-          key={section}
+          key={state}
           plan={plan}
-          steps={steps.filter((step) => stepSection(step) === section)}
+          steps={steps.filter((step) => stepState(step) === state)}
           isTop={under === undefined}
           folds={folds}
           onFold={onFold}
@@ -469,8 +480,8 @@ function StepRow({
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: step.name });
   const { flags, uses, title } = parseStepName(step.name);
-  const done = step.finished !== undefined;
-  const active = !done && step.started !== undefined;
+  const state = stepState(step);
+  const done = state === "done";
   // Finished work, and top-level steps nobody works on, are folded until asked for.
   const isFolded =
     folds.steps[step.name] ?? folds.all ?? (done || (isTop && step.claim === undefined));
@@ -493,7 +504,7 @@ function StepRow({
         aria-hidden
         className={cn(
           "pointer-events-none absolute top-1 bottom-1 left-0 w-0.5 rounded-full",
-          done ? "bg-success" : active ? "bg-warning" : "bg-border",
+          STATE_LINE[state],
         )}
       />
       <div className="group/row flex min-w-0 items-start gap-1.5">
@@ -526,7 +537,12 @@ function StepRow({
         <span className="mt-1 shrink-0">
           {done ? (
             <CheckIcon className="size-3.5 text-success" aria-label={gt`Done`} />
-          ) : active ? (
+          ) : state === "assigned" ? (
+            <PlayIcon
+              className="size-3.5 fill-current text-assigned"
+              aria-label={gt`Assigned to a thread`}
+            />
+          ) : state === "started" ? (
             <PlayIcon className="size-3.5 text-warning" aria-label={gt`In progress`} />
           ) : (
             <CircleIcon className="size-3.5 text-muted-foreground" aria-label={gt`Not started`} />

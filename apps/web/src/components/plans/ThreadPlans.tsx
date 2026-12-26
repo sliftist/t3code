@@ -128,7 +128,7 @@ export function ClaimedStepsBar({ environmentId, threadId }: ThreadProps) {
     return (
       <div
         aria-label={gt`Claimed plan steps`}
-        className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border/60 bg-warning/8 px-3 py-1 text-xs"
+        className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-border/60 bg-assigned/10 px-3 py-1 text-xs"
       >
         {claimed.map(({ plan, step }) => (
           <button
@@ -136,9 +136,9 @@ export function ClaimedStepsBar({ environmentId, threadId }: ThreadProps) {
             type="button"
             title={plan.name}
             onClick={() => openPlanPane(plan.id)}
-            className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-left font-medium text-warning-foreground hover:underline"
+            className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-left font-medium text-assigned-foreground hover:underline"
           >
-            <PlayIcon className="size-3 shrink-0" aria-hidden />
+            <PlayIcon className="size-3 shrink-0 fill-current" aria-hidden />
             <span className="min-w-0 truncate">{parseStepName(step.name).title}</span>
           </button>
         ))}
