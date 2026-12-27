@@ -405,6 +405,15 @@ export const countFinished = (steps: readonly SharedPlanStep[]): number =>
     0,
   );
 
+const countInProgress = (steps: readonly SharedPlanStep[]): number =>
+  steps.reduce(
+    (count, step) =>
+      count +
+      (step.finished === undefined && step.started !== undefined ? 1 : 0) +
+      countInProgress(step.steps),
+    0,
+  );
+
 const countSteps = (steps: readonly SharedPlanStep[]): number =>
   steps.reduce((count, step) => count + 1 + countSteps(step.steps), 0);
 
@@ -484,6 +493,7 @@ function StepRow({
   const done = state === "done";
   const under = countSteps(step.steps);
   const underDone = countFinished(step.steps);
+  const underActive = countInProgress(step.steps);
   // Finished work, and top-level steps nobody works on, are folded until asked for.
   const isFolded =
     folds.steps[step.name] ?? folds.all ?? (done || (isTop && step.claim === undefined));
@@ -561,10 +571,14 @@ function StepRow({
               )}
             >
               <span aria-hidden>
-                {underDone}/{under}
+                {underDone}
+                {underActive === 0 ? null : (
+                  <span className="text-warning-foreground">+{underActive}</span>
+                )}
+                /{under}
               </span>
               <span className="sr-only">
-                {gt`${{ finished: underDone }} of ${{ total: under }} steps under it done`}
+                {gt`${{ finished: underDone }} done and ${{ active: underActive }} in progress of ${{ total: under }} steps under it`}
               </span>
             </span>
           )}
