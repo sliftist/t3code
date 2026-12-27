@@ -133,7 +133,7 @@ const tools = [
   {
     name: "t3_plan_update",
     description:
-      "Change the plan. `start_step`, `finish_step` and `set_progress` on a step need its top-level step claimed by this thread; steps claimed by another thread cannot be changed. Keep it current while you work: start each step as you begin it, put findings in `notes`, and once it is done commit and push the changes and finish it with its `result` and `commit`. A step is finished only once every step under it is. `create_plan` takes `name` and `description`. `attach` and `detach` tie this thread to the plan.",
+      "Change the plan. `start_step`, `finish_step` and `set_progress` on a step need its top-level step claimed by this thread; steps claimed by another thread cannot be changed. Keep it current while you work: start each step as you begin it, put findings in `notes`, and once it is done commit and push the changes and finish it with its `result` and `commit`. You can finish a step only once every step under it is finished. `create_plan` takes `name` and `description`. `attach` and `detach` tie this thread to the plan.",
     inputSchema: Tool.getJsonSchemaFromSchema(UpdateInput),
     annotations: { readOnlyHint: false, destructiveHint: false },
   },

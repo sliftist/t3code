@@ -171,7 +171,7 @@ export function ThreadChip({
   );
 }
 
-type Texts = Readonly<Partial<Record<"name" | "description" | "result", string>>>;
+type Texts = Readonly<Partial<Record<"name" | "description", string>>>;
 
 /** A form for the texts given in `initial`; it stays open with the reason when saving is refused. */
 export function TextsForm<Given extends Texts>({
@@ -190,7 +190,6 @@ export function TextsForm<Given extends Texts>({
   const labels = {
     name: gt`Name`,
     description: gt`Description`,
-    result: gt`Result`,
   };
   const save = () => {
     setSaving(true);
@@ -214,7 +213,7 @@ export function TextsForm<Given extends Texts>({
         else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) save();
       }}
     >
-      {(["name", "description", "result"] as const).map((field, index) =>
+      {(["name", "description"] as const).map((field, index) =>
         texts[field] === undefined ? null : field === "name" ? (
           <Input
             key={field}
@@ -411,11 +410,12 @@ function StepSection({
   );
 }
 
-export const countFinished = (steps: readonly SharedPlanStep[]): number =>
-  steps.reduce(
-    (count, step) => count + (step.finished === undefined ? 0 : 1) + countFinished(step.steps),
-    0,
-  );
+const isAllDone = (step: SharedPlanStep): boolean =>
+  step.finished !== undefined && step.steps.every(isAllDone);
+
+/** How many steps cleaning up deletes: a finished one stays while anything under it is open. */
+export const countCleanable = (steps: readonly SharedPlanStep[]): number =>
+  steps.reduce((count, step) => count + (isAllDone(step) ? 1 : 0) + countCleanable(step.steps), 0);
 
 /** Capabilities are pink, features blue, anything else gray; what is missing is in a box. */
 function classNameOfUse({ kind, missing }: StepUse): string {
@@ -484,7 +484,6 @@ function StepRow({
   readonly onEdit: (target: PlanTextTarget) => void;
 }) {
   const gt = useGT();
-  const [finishing, setFinishing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const { listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: step.name });
@@ -635,7 +634,10 @@ function StepRow({
                   <RotateCcwIcon aria-hidden />
                 </StepAction>
               ) : (
-                <StepAction label={gt`Mark as done`} onClick={() => setFinishing(true)}>
+                <StepAction
+                  label={gt`Mark as done`}
+                  onClick={() => change({ action: "finish_step" })}
+                >
                   <CheckIcon aria-hidden />
                 </StepAction>
               )}
@@ -682,21 +684,6 @@ function StepRow({
             <PlanText text={step.result} tone="result" />
           </>
         )}
-        {finishing ? (
-          <TextsForm
-            initial={{ result: step.result ?? "" }}
-            onCancel={() => setFinishing(false)}
-            onSave={async ({ result }) => {
-              await changeSharedPlan({
-                action: "finish_step",
-                plan: plan.id,
-                step: step.name,
-                result,
-              });
-              setFinishing(false);
-            }}
-          />
-        ) : null}
         {bars.map((bar) => (
           <ProgressBar key={bar.title} bar={bar} />
         ))}

@@ -89,19 +89,33 @@ function assertHeld(plan: SharedPlan, step: SharedPlanStep, actor: SharedPlanAct
   }
 }
 
-/** A step is finished only while everything under it is, so open work opens what it is under. */
+/**
+ * Open work that begins under a finished step, or comes there, opens that step again. What was open
+ * when the user finished the step does not: the user's word that it is done counts.
+ */
 function reopenParents(plan: SharedPlan, step: SharedPlanStep): void {
   for (const parent of withChildren(plan.steps)) {
     if (parent !== step && withChildren(parent.steps).includes(step)) delete parent.finished;
   }
 }
 
-/** Steps were moved, added and removed at once, so what those do one by one is done here. */
-function settle(plan: SharedPlan): void {
-  for (const step of withChildren(plan.steps)) {
+/** What each step is directly under: another step, or the plan itself. */
+const parentsOf = (plan: SharedPlan): Map<SharedPlanStep, SharedPlan | SharedPlanStep> =>
+  new Map(
+    [plan, ...withChildren(plan.steps)].flatMap((parent) =>
+      parent.steps.map((step) => [step, parent] as const),
+    ),
+  );
+
+/**
+ * Steps were moved, added and removed at once, so what those do one by one is done here.
+ * `before` is what the steps were under until then.
+ */
+function settle(plan: SharedPlan, before: ReturnType<typeof parentsOf>): void {
+  for (const [step, parent] of parentsOf(plan)) {
     // Only top-level steps are claimed.
-    if (!plan.steps.includes(step)) delete step.claim;
-    if (step.finished === undefined) reopenParents(plan, step);
+    if (parent !== plan) delete step.claim;
+    if (step.finished === undefined && before.get(step) !== parent) reopenParents(plan, step);
   }
 }
 
@@ -124,7 +138,6 @@ function place(
   } else {
     plan.steps.push(step);
   }
-  if (step.finished === undefined) reopenParents(plan, step);
 }
 
 /** Sets a text field, or removes it when the new text is empty. */
@@ -183,18 +196,22 @@ export function applySharedPlanChange(
     }
     case "edit_text": {
       if (actor.kind === "thread") return refuse("Only the user edits a plan as text.");
+      const before = parentsOf(plan);
       try {
         mergePlanText(plan, change.originalText ?? "", change.text ?? "", now);
       } catch (error) {
         return refuse(error instanceof PlanTextError ? error.message : String(error));
       }
-      settle(plan);
+      settle(plan, before);
       return;
     }
     case "remove_finished": {
       if (actor.kind === "thread") return refuse("Only the user cleans up finished steps.");
+      // A finished step goes with everything under it, so it stays while any of that is open.
       for (const parent of [plan, ...withChildren(plan.steps)]) {
-        parent.steps = parent.steps.filter((step) => step.finished === undefined);
+        parent.steps = parent.steps.filter((step) =>
+          withChildren([step]).some((inner) => inner.finished === undefined),
+        );
       }
       return;
     }
@@ -207,6 +224,7 @@ export function applySharedPlanChange(
       };
       setText(step, "notes", change.notes);
       place(plan, step, change, actor);
+      reopenParents(plan, step);
       return;
     }
     case "edit_step": {
@@ -235,6 +253,9 @@ export function applySharedPlanChange(
       const from = siblingsOf(plan, step);
       from.splice(from.indexOf(step), 1);
       place(plan, step, change, actor);
+      if (step.finished === undefined && siblingsOf(plan, step) !== from) {
+        reopenParents(plan, step);
+      }
       // Only top-level steps are claimed.
       if (!plan.steps.includes(step)) delete step.claim;
       return;
@@ -257,14 +278,17 @@ export function applySharedPlanChange(
     case "finish_step": {
       const step = find(plan, change.step);
       assertHeld(plan, step, actor);
-      if ((change.result ?? step.result ?? "").trim() === "") {
-        return refuse("finish_step needs `result`: what was done, and what was not possible.");
-      }
-      const open = withChildren(step.steps).filter((inner) => inner.finished === undefined);
-      if (open.length > 0) {
-        return refuse(
-          `${quoted(step.name)} still has unfinished steps under it: ${open.map((inner) => quoted(inner.name)).join(", ")}. Finish or remove them first.`,
-        );
+      // What the user marks as done is done, whatever is still open under it.
+      if (actor.kind === "thread") {
+        if ((change.result ?? step.result ?? "").trim() === "") {
+          return refuse("finish_step needs `result`: what was done, and what was not possible.");
+        }
+        const open = withChildren(step.steps).filter((inner) => inner.finished === undefined);
+        if (open.length > 0) {
+          return refuse(
+            `${quoted(step.name)} still has unfinished steps under it: ${open.map((inner) => quoted(inner.name)).join(", ")}. Finish or remove them first.`,
+          );
+        }
       }
       setText(step, "result", change.result);
       setText(step, "commit", change.commit);

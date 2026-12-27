@@ -72,7 +72,7 @@ export const SharedPlanChangeFields = {
   name: text("add_step: the step's name. edit_step, edit_plan: the new name."),
   description: text("Of the plan or the step."),
   notes: text("Findings and state worth keeping. Replaces the old notes; '' removes them."),
-  result: text("finish_step: required, what was done and what was not possible."),
+  result: text("finish_step: what was done and what was not possible. Required from a thread."),
   commit: text("finish_step: the commit of the finished state, if there is one."),
   under: text("add_step, move_step: put it under this step. Omit for top level."),
   before: text("add_step, move_step: put it before this step, among its siblings."),

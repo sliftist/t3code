@@ -21,7 +21,7 @@ import { toastManager } from "../ui/toast";
 import { PlanPaneHeader } from "./PlanPaneHeader";
 import {
   agoText,
-  countFinished,
+  countCleanable,
   DEFAULT_FOLDS,
   PlanText,
   StepList,
@@ -159,7 +159,7 @@ function PlanView({
   const [folds, setFolds] = useState(DEFAULT_FOLDS);
   const [deleting, setDeleting] = useState(false);
   const [cleaning, setCleaning] = useState(false);
-  const finished = countFinished(plan.steps);
+  const finished = countCleanable(plan.steps);
 
   const cleanUp = () => {
     setCleaning(false);
