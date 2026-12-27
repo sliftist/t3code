@@ -284,6 +284,14 @@ const STATE_LINE: Record<StepState, string> = {
   done: "bg-success",
 };
 
+/** The steps in a state as they are shown: the last finished first, others in the plan's order. */
+function stepsInState(steps: readonly SharedPlanStep[], state: StepState) {
+  const found = steps.filter((step) => stepState(step) === state);
+  return state === "done"
+    ? found.toSorted((left, right) => Date.parse(right.finished!) - Date.parse(left.finished!))
+    : found;
+}
+
 export function StepList({
   plan,
   steps,
@@ -301,12 +309,13 @@ export function StepList({
 }) {
   return (
     <div className="@container flex flex-col">
-      {/* Only shown this way: within a section, steps keep the plan's own order. */}
+      {/* Only shown this way: the plan itself keeps its own order. */}
       {STEP_STATES.map((state) => (
         <StepSection
           key={state}
           plan={plan}
-          steps={steps.filter((step) => stepState(step) === state)}
+          steps={stepsInState(steps, state)}
+          canMove={state !== "done"}
           isTop={under === undefined}
           folds={folds}
           onFold={onFold}
@@ -334,6 +343,7 @@ export function StepList({
 function StepSection({
   plan,
   steps,
+  canMove,
   isTop,
   folds,
   onFold,
@@ -341,6 +351,7 @@ function StepSection({
 }: {
   readonly plan: SharedPlan;
   readonly steps: readonly SharedPlanStep[];
+  readonly canMove: boolean;
   readonly isTop: boolean;
   readonly folds: StepFolds;
   readonly onFold: (folds: StepFolds) => void;
@@ -386,8 +397,8 @@ function StepSection({
               plan={plan}
               step={step}
               isTop={isTop}
-              previous={names[index - 1]}
-              next={names[index + 1]}
+              previous={canMove ? names[index - 1] : undefined}
+              next={canMove ? names[index + 1] : undefined}
               folds={folds}
               onFold={onFold}
               onEdit={onEdit}
