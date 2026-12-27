@@ -482,6 +482,8 @@ function StepRow({
   const { flags, uses, title } = parseStepName(step.name);
   const state = stepState(step);
   const done = state === "done";
+  const under = countSteps(step.steps);
+  const underDone = countFinished(step.steps);
   // Finished work, and top-level steps nobody works on, are folded until asked for.
   const isFolded =
     folds.steps[step.name] ?? folds.all ?? (done || (isTop && step.claim === undefined));
@@ -549,6 +551,23 @@ function StepRow({
           )}
         </span>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          {under === 0 ? null : (
+            <span
+              className={cn(
+                "rounded px-1.5 text-xs font-semibold tabular-nums",
+                underDone === under
+                  ? "bg-success/15 text-success-foreground"
+                  : "bg-secondary text-foreground",
+              )}
+            >
+              <span aria-hidden>
+                {underDone}/{under}
+              </span>
+              <span className="sr-only">
+                {gt`${{ finished: underDone }} of ${{ total: under }} steps under it done`}
+              </span>
+            </span>
+          )}
           {flags.map((flag) => (
             <span
               key={flag}
@@ -589,11 +608,6 @@ function StepRow({
           </span>
           {step.commit ? (
             <code className="rounded bg-secondary px-1 text-xs select-all">{step.commit}</code>
-          ) : null}
-          {isFolded && step.steps.length > 0 ? (
-            <span className="text-xs text-muted-foreground">
-              {gt`${{ count: countSteps(step.steps) }} steps under it`}
-            </span>
           ) : null}
           <StepUses uses={uses} done={done} />
         </div>
