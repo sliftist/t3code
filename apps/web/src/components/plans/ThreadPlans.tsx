@@ -24,6 +24,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { parseStepName } from "./planStepName";
+import { StepCount } from "./StepCount";
 
 interface ThreadProps {
   readonly environmentId: EnvironmentId;
@@ -119,7 +120,17 @@ export function ThreadPlansMenu({
   );
 }
 
-/** The names of the plan steps this thread has claimed, or its last finished step when idle. */
+/** How far a whole plan is, by its top-level steps. */
+function PlanCount({ plan }: { readonly plan: SharedPlan }) {
+  return (
+    <span className="ms-auto inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+      <span className="min-w-0 truncate">{plan.name}</span>
+      <StepCount steps={plan.steps} topOnly />
+    </span>
+  );
+}
+
+/** The plan steps this thread has claimed, or its last finished one when idle, and how far along. */
 export function ClaimedStepsBar({ environmentId, threadId }: ThreadProps) {
   const gt = useGT();
   const { plans } = useSharedPlans();
@@ -139,8 +150,12 @@ export function ClaimedStepsBar({ environmentId, threadId }: ThreadProps) {
             className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-left font-medium text-assigned-foreground hover:underline"
           >
             <PlayIcon className="size-3 shrink-0 fill-current" aria-hidden />
+            <StepCount steps={step.steps} />
             <span className="min-w-0 truncate">{parseStepName(step.name).title}</span>
           </button>
+        ))}
+        {[...new Set(claimed.map(({ plan }) => plan))].map((plan) => (
+          <PlanCount key={plan.id} plan={plan} />
         ))}
       </div>
     );
@@ -159,10 +174,12 @@ export function ClaimedStepsBar({ environmentId, threadId }: ThreadProps) {
         className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-left font-medium text-muted-foreground opacity-65 transition-opacity hover:opacity-95 hover:underline"
       >
         <CheckIcon className="size-3 shrink-0 text-success" aria-hidden />
+        <StepCount steps={finished.step.steps} />
         <span className="min-w-0 truncate line-through">
           {parseStepName(finished.step.name).title}
         </span>
       </button>
+      <PlanCount plan={finished.plan} />
     </div>
   );
 }

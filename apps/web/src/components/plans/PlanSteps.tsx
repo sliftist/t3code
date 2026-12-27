@@ -52,6 +52,7 @@ import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import type { PlanTextTarget } from "./PlanTextEditor";
 import { parseStepName, type StepUse } from "./planStepName";
+import { StepCount } from "./StepCount";
 
 const MINUTE = 60_000;
 
@@ -416,18 +417,6 @@ export const countFinished = (steps: readonly SharedPlanStep[]): number =>
     0,
   );
 
-const countInProgress = (steps: readonly SharedPlanStep[]): number =>
-  steps.reduce(
-    (count, step) =>
-      count +
-      (step.finished === undefined && step.started !== undefined ? 1 : 0) +
-      countInProgress(step.steps),
-    0,
-  );
-
-const countSteps = (steps: readonly SharedPlanStep[]): number =>
-  steps.reduce((count, step) => count + 1 + countSteps(step.steps), 0);
-
 /** Capabilities are pink, features blue, anything else gray; what is missing is in a box. */
 function classNameOfUse({ kind, missing }: StepUse): string {
   const box = "rounded border px-1.5 text-xs font-medium";
@@ -502,9 +491,6 @@ function StepRow({
   const { flags, uses, title } = parseStepName(step.name);
   const state = stepState(step);
   const done = state === "done";
-  const under = countSteps(step.steps);
-  const underDone = countFinished(step.steps);
-  const underActive = countInProgress(step.steps);
   // Finished work, and top-level steps nobody works on, are folded until asked for.
   const isFolded =
     folds.steps[step.name] ?? folds.all ?? (done || (isTop && step.claim === undefined));
@@ -572,27 +558,7 @@ function StepRow({
           )}
         </span>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-          {under === 0 ? null : (
-            <span
-              className={cn(
-                "rounded px-1.5 text-xs font-semibold tabular-nums",
-                underDone === under
-                  ? "bg-success/15 text-success-foreground"
-                  : "bg-secondary text-foreground",
-              )}
-            >
-              <span aria-hidden>
-                {underDone}
-                {underActive === 0 ? null : (
-                  <span className="text-warning-foreground">+{underActive}</span>
-                )}
-                /{under}
-              </span>
-              <span className="sr-only">
-                {gt`${{ finished: underDone }} done and ${{ active: underActive }} in progress of ${{ total: under }} steps under it`}
-              </span>
-            </span>
-          )}
+          <StepCount steps={step.steps} />
           {flags.map((flag) => (
             <span
               key={flag}
