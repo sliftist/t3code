@@ -125,6 +125,7 @@ import {
   multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
+import { joinQueuedMessage, type QueuedMessageJoin } from "./joinQueuedMessage";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
 import {
@@ -428,6 +429,7 @@ export function useComposerSend(input: ComposerSendInput) {
   const startThreadTurn = useOrchestrationCommand(startComposerTurn, {
     reportFailure: false,
   });
+  const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, { reportFailure: false });
   const uploadThreadFeedback = useOrchestrationCommand(threadEnvironment.uploadFeedback, {
     reportFailure: false,
   });
@@ -1719,31 +1721,56 @@ export function useComposerSend(input: ComposerSendInput) {
         baseBranchForWorktree === undefined && !sendQueuesBehindSetup && isCurrentRouteThread()
           ? beginWorktreeSetup({ environmentId, threadId: threadIdForSend }, true)
           : undefined;
-      const launch = startThreadTurn({
-        environmentId,
-        input: {
-          threadId: threadIdForSend,
-          message: {
-            messageId: messageIdForSend,
-            role: "user",
-            attachments: turnAttachmentsResult.value,
-            ...withMessageContext({
-              text: outgoingMessageText,
-              context: buildOutgoingMessageContext(
-                boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
-              ),
-            }),
-          },
-          modelSelection: ctxSelectedModelSelection,
-          titleSeed: title,
-          runtimeMode,
-          interactionMode: DEFAULT_INTERACTION_MODE,
-          dispatchMode: turnDispatchMode,
-          ...(freshArm === undefined ? {} : { freshContext: true }),
-          ...(bootstrap ? { bootstrap } : {}),
-          createdAt: messageCreatedAt,
-        },
-      });
+      const outgoingMessage = {
+        attachments: turnAttachmentsResult.value,
+        ...withMessageContext({
+          text: outgoingMessageText,
+          context: buildOutgoingMessageContext(
+            boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
+          ),
+        }),
+      };
+      const queueJoin: QueuedMessageJoin =
+        isServerThread &&
+        turnDispatchMode === "queue" &&
+        bootstrap === undefined &&
+        !compactBeforeSend &&
+        freshArm === undefined
+          ? await joinQueuedMessage({
+              threadRef: scopeThreadRef(environmentId, threadIdForSend),
+              message: outgoingMessage,
+              modelSelection: ctxSelectedModelSelection,
+              editQueuedRun,
+            })
+          : { status: "none" };
+      if (queueJoin.status === "joined") {
+        // The waiting message shows this one now, so its own row and its wait for a run end here.
+        setOptimisticUserMessages((existing) =>
+          existing.filter((message) => message.id !== messageIdForSend),
+        );
+        optimisticBlobPreviews.release(optimisticMessage);
+        if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
+      }
+      const launch: Promise<AtomCommandResult<unknown, unknown>> =
+        queueJoin.status === "joined"
+          ? settlePromise(async () => undefined)
+          : queueJoin.status === "failed"
+            ? Promise.resolve(queueJoin.result)
+            : startThreadTurn({
+                environmentId,
+                input: {
+                  threadId: threadIdForSend,
+                  message: { messageId: messageIdForSend, role: "user", ...outgoingMessage },
+                  modelSelection: ctxSelectedModelSelection,
+                  titleSeed: title,
+                  runtimeMode,
+                  interactionMode: DEFAULT_INTERACTION_MODE,
+                  dispatchMode: turnDispatchMode,
+                  ...(freshArm === undefined ? {} : { freshContext: true }),
+                  ...(bootstrap ? { bootstrap } : {}),
+                  createdAt: messageCreatedAt,
+                },
+              });
       const startPromise = finishProjectCheck ? launch.finally(finishProjectCheck) : launch;
       if (backgroundThreadRef) {
         try {

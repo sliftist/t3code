@@ -39,7 +39,7 @@ See [images and videos](#images-and-videos-in-messages) for previewing and savin
 
 Choose your default follow-up behavior in **Settings → Chat → Follow-up behavior** (per client):
 
-- **Queue**: Holds the message on the server for the next turn.
+- **Queue**: Holds the message on the server for the next turn. On web and desktop, a message you send while one waits is added to it, so the agent gets them together. Slash commands and messages for another model wait on their own.
 - **Steer**: Injects the message into the running turn (when supported by the agent).
 
 Shortcuts while a turn is running:
