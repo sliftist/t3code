@@ -71,6 +71,7 @@ const QUERY_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 const QUERY_PRUNE_BATCH_ROWS = 32;
 const QUERY_PRUNE_BATCH_BYTES = 1024 * 1024;
 const CATALOG_KEY = "document";
+const CACHE_READ_TIMEOUT_MS = 2_000;
 const StoredShellSnapshot = StoredOrchestrationShellSnapshot;
 const StoredShellSnapshotJson = Schema.fromJsonString(StoredShellSnapshot);
 const StoredThreadSnapshot = StoredOrchestrationThreadSnapshot;
@@ -297,12 +298,21 @@ function withDatabase<A>(
 function readDatabaseValueOnConnection(database: IDBDatabase, storeName: string, key: IDBValidKey) {
   return Effect.callback<unknown, ConnectionTransientError>((resume) => {
     try {
-      const request = database.transaction(storeName, "readonly").objectStore(storeName).get(key);
+      const transaction = database.transaction(storeName, "readonly");
+      const request = transaction.objectStore(storeName).get(key);
       request.addEventListener("error", () => {
         resume(catalogFailure("read", request.error, msg("Unknown IndexedDB read error")));
       });
       request.addEventListener("success", () => {
         resume(Effect.succeed(request.result));
+      });
+      // An abandoned read that never settles would block every later write to its store.
+      return Effect.sync(() => {
+        try {
+          transaction.abort();
+        } catch {
+          // The transaction already finished.
+        }
       });
     } catch (cause) {
       resume(Effect.fail(catalogError("read", cause)));
@@ -490,6 +500,28 @@ function saveQueryOnConnection(
 
 function readDatabaseValue(database: DatabaseHandle, storeName: string, key: IDBValidKey) {
   return withDatabase(database, (opened) => readDatabaseValueOnConnection(opened, storeName, key));
+}
+
+// Browsers can leave the read of one large stored value pending forever. Cached rows only save a
+// fetch, so such a row is dropped and the caller loads from the server instead of waiting on it.
+function readCachedValue(database: DatabaseHandle, storeName: string, key: IDBValidKey) {
+  return readDatabaseValue(database, storeName, key).pipe(
+    Effect.timeoutOption(CACHE_READ_TIMEOUT_MS),
+    Effect.flatMap(
+      Option.match({
+        onSome: (value) => Effect.succeed(value),
+        onNone: () =>
+          Effect.logWarning("A cached value could not be read in time; dropping it.").pipe(
+            Effect.annotateLogs({ storeName, key: String(key), timeoutMs: CACHE_READ_TIMEOUT_MS }),
+            Effect.andThen(
+              // Not awaited: a stuck read in another tab can block this delete.
+              removeDatabaseValue(database, storeName, key).pipe(Effect.ignore, Effect.forkDetach),
+            ),
+            Effect.as(undefined),
+          ),
+      }),
+    ),
+  );
 }
 
 function writeDatabaseValue(
@@ -953,7 +985,7 @@ export const layer = Layer.effectContext(
     });
     const cacheStore = Persistence.EnvironmentCacheStore.of({
       loadShell: Effect.fn("Persistence.EnvironmentCacheStore.loadShell")(function (environmentId) {
-        return readDatabaseValue(database, SHELL_STORE_NAME, environmentId).pipe(
+        return readCachedValue(database, SHELL_STORE_NAME, environmentId).pipe(
           Effect.tap(() => Effect.promise(() => projectFaviconCache.hydrate())),
           Effect.flatMap((raw) => {
             if (typeof raw !== "string") {
@@ -996,7 +1028,7 @@ export const layer = Layer.effectContext(
       ),
       loadServerConfig: Effect.fn("Persistence.EnvironmentCacheStore.loadServerConfig")(
         function (environmentId) {
-          return readDatabaseValue(database, SERVER_CONFIG_STORE_NAME, environmentId).pipe(
+          return readCachedValue(database, SERVER_CONFIG_STORE_NAME, environmentId).pipe(
             Effect.flatMap((raw) => {
               if (typeof raw !== "string") {
                 return Effect.succeedNone;
@@ -1035,7 +1067,7 @@ export const layer = Layer.effectContext(
       ),
       loadThread: Effect.fn("Persistence.EnvironmentCacheStore.loadThread")(
         function (environmentId, threadId) {
-          return readDatabaseValue(
+          return readCachedValue(
             database,
             THREAD_STORE_NAME,
             threadCacheKey(environmentId, threadId),
@@ -1118,7 +1150,7 @@ export const layer = Layer.effectContext(
       ),
       loadVcsRefs: Effect.fn("Persistence.EnvironmentCacheStore.loadVcsRefs")(
         function (environmentId, cwd) {
-          return readDatabaseValue(
+          return readCachedValue(
             database,
             VCS_REFS_STORE_NAME,
             vcsRefsCacheKey(environmentId, cwd),
@@ -1224,7 +1256,7 @@ export const layer = Layer.effectContext(
     const queryStore: NonNullable<typeof EnvironmentQueryStore.Service> = {
       load: Effect.fn("EnvironmentQueryStore.load")(
         function* (environmentId, key) {
-          const stored = yield* readDatabaseValue(
+          const stored = yield* readCachedValue(
             database,
             QUERY_STORE_NAME,
             queryCacheKey(environmentId, key),
