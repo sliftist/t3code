@@ -9,12 +9,16 @@ import {
   type ReactNode,
 } from "react";
 
-import type { ThreadSyncPhase } from "@t3tools/client-runtime/state/threads";
+import {
+  threadErrorText,
+  type ThreadSyncError,
+  type ThreadSyncPhase,
+} from "@t3tools/client-runtime/state/threads";
 
 import { observeResize } from "~/lib/observeResize";
 import { threadSyncLabel } from "../../threadSync";
 import { cn } from "~/lib/utils";
-import { useMessages } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
 interface ThreadNowDisclosureState {
   readonly open: boolean;
@@ -105,16 +109,32 @@ function ThreadNowLine({
   );
 }
 
-export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase }) {
+export function ThreadSyncStatus({
+  phase,
+  loadError,
+}: {
+  readonly phase: ThreadSyncPhase;
+  /** Why the thread has no messages to show, while it keeps trying. */
+  readonly loadError: ThreadSyncError | null;
+}) {
+  const gt = useGT();
   const m = useMessages();
+  const failed = phase === "failed" || loadError !== null;
   return (
     <div
       className={cn(lineClassName, "pb-0")}
-      role={phase === "failed" ? "alert" : "status"}
+      role={failed ? "alert" : "status"}
       data-composer-sync-status={phase}
     >
-      {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
-      <span className="truncate">{threadSyncLabel(phase, m)}</span>
+      {failed ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
+      {loadError === null ? (
+        <span className="truncate">{threadSyncLabel(phase, m)}</span>
+      ) : (
+        <span dir="auto" className="min-w-0 wrap-break-word">
+          {gt`Could not load messages, still trying`}{" "}
+          <span className="ms-0.5 text-muted-foreground">{threadErrorText(loadError, m)}</span>
+        </span>
+      )}
     </div>
   );
 }

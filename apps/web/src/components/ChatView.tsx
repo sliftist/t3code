@@ -154,6 +154,7 @@ import {
   deriveWorkspaceMutationId,
   isCompleteTurnItemRow,
   resolveThreadSyncPhase,
+  type ThreadSyncError,
   shouldShowLoadEarlierControl,
   type CodexFeedbackSubmission,
   resolveLatestForkTarget,
@@ -751,6 +752,16 @@ export default function ChatView(props: ChatViewProps) {
     [syncingPrimaryThread],
   );
   const threadDetailLoading = threadSyncPhase === "loading";
+  // Each retry clears the error for a moment, so the last one is kept until messages load.
+  const [failedLoad, setFailedLoad] = useState<{
+    readonly threadKey: string;
+    readonly error: ThreadSyncError;
+  } | null>(null);
+  if (threadDetailLoading && threadSyncError !== null && failedLoad?.error !== threadSyncError) {
+    setFailedLoad({ threadKey: routeThreadKey, error: threadSyncError });
+  }
+  const threadLoadError =
+    threadDetailLoading && failedLoad?.threadKey === routeThreadKey ? failedLoad.error : null;
   // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
   const delayedThreadSyncPhase = useDelayedStatus(routeThreadKey, threadSyncPhase);
   const activeProviderThread = serverProjection?.providerThreads.find(
@@ -4414,7 +4425,7 @@ export default function ChatView(props: ChatViewProps) {
                   footer={timelineFooter}
                   footerStatus={
                     shownThreadSyncPhase === null ? null : (
-                      <ThreadSyncStatus phase={shownThreadSyncPhase} />
+                      <ThreadSyncStatus phase={shownThreadSyncPhase} loadError={threadLoadError} />
                     )
                   }
                   listRef={legendListRef}
