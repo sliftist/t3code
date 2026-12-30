@@ -4,8 +4,14 @@ import * as NodeFs from "node:fs/promises";
 import * as NodeOs from "node:os";
 import * as NodePath from "node:path";
 
-import type { SharedPlan, SharedPlanChange, SharedPlanThread } from "@t3tools/contracts";
+import type {
+  DeletedSharedPlanStep,
+  SharedPlan,
+  SharedPlanChange,
+  SharedPlanThread,
+} from "@t3tools/contracts";
 
+import { deletedSince, restoreStep, stepsBefore } from "./deletedSteps.ts";
 import {
   applySharedPlanChange,
   attachedPlans,
@@ -22,6 +28,9 @@ const plansDir = () =>
   process.env.T3CODE_PLANS_DIR?.trim() || NodePath.join(NodeOs.homedir(), ".t3", "plans");
 
 const planFile = (id: string) => NodePath.join(plansDir(), `${id}.json`);
+
+/** Beside the plans, not in them: what was deleted is only read when somebody asks for it. */
+const deletedFile = (id: string) => NodePath.join(plansDir(), "deleted", `${id}.json`);
 
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
@@ -92,6 +101,19 @@ export async function readSharedPlan(
   );
 }
 
+/** The steps that were taken out of a plan, the last one first. */
+export async function readDeletedSteps(planId: string): Promise<DeletedSharedPlanStep[]> {
+  if (!PLAN_ID.test(planId)) return [];
+  try {
+    return JSON.parse(
+      await NodeFs.readFile(deletedFile(planId), "utf8"),
+    ) as DeletedSharedPlanStep[];
+  } catch (error) {
+    if (isMissing(error)) return [];
+    throw error;
+  }
+}
+
 async function freshId(name: string): Promise<string> {
   const base =
     name
@@ -129,6 +151,31 @@ async function createPlan(change: SharedPlanChange, actor: SharedPlanActor): Pro
   return plan;
 }
 
+/** Puts a deleted step back into its plan. */
+async function restoreDeleted(
+  plan: SharedPlan,
+  id: string | undefined,
+  actor: SharedPlanActor,
+): Promise<SharedPlan> {
+  if (actor.kind === "thread") {
+    throw new SharedPlanRefusal("Only the user restores deleted steps.");
+  }
+  const deleted = await readDeletedSteps(plan.id);
+  const entry = deleted.find((candidate) => candidate.id === id);
+  if (entry === undefined) {
+    throw new SharedPlanRefusal("This step is not among the deleted ones any more.");
+  }
+  restoreStep(plan, entry);
+  plan.modified = new Date().toISOString();
+  // In this order a step is never in neither of the two files.
+  await writeJson(planFile(plan.id), plan);
+  await writeJson(
+    deletedFile(plan.id),
+    deleted.filter((candidate) => candidate !== entry),
+  );
+  return plan;
+}
+
 /** Makes one change and returns the plan after it; undefined once a plan is deleted. */
 export function changeSharedPlan(
   change: SharedPlanChange,
@@ -145,12 +192,25 @@ export function changeSharedPlan(
         throw new SharedPlanRefusal("Only the user deletes plans.");
       }
       await NodeFs.rm(planFile(plan.id));
+      // A new plan may get the same id.
+      await NodeFs.rm(deletedFile(plan.id), { force: true });
       return undefined;
     }
+    if (change.action === "restore_step") return restoreDeleted(plan, change.deleted, actor);
     const now = new Date().toISOString();
+    const before = stepsBefore(plan);
     applySharedPlanChange(plan, change, actor, now);
     dropLooseProgress(plan);
     plan.modified = now;
+    const deleted = deletedSince(
+      before,
+      plan,
+      now,
+      actor.kind === "thread" ? actor.thread : undefined,
+    );
+    if (deleted.length > 0) {
+      await writeJson(deletedFile(plan.id), [...deleted, ...(await readDeletedSteps(plan.id))]);
+    }
     await writeJson(planFile(plan.id), plan);
     return plan;
   });

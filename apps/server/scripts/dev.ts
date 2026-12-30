@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers -- Standalone Node watch launcher.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
@@ -55,8 +56,21 @@ const start = () => {
   });
 };
 
-const flush = () => {
+// While this file exists nothing restarts the server, so that a change of several files is one
+// restart: create it, save them all, delete it.
+const HOLD = ".hold-restart";
+const isHeld = () =>
+  NodeFSP.access(NodePath.join(serverDir, HOLD)).then(
+    () => true,
+    () => false,
+  );
+
+const flush = async () => {
   debounce = undefined;
+  if (await isHeld()) {
+    console.log(`[dev] Not restarting while ${NodePath.join(serverDir, HOLD)} exists`);
+    return;
+  }
   const [changed] = [...changedPaths].find(isWrittenSinceStart) ?? [];
   changedPaths.clear();
   if (changed === undefined || stopping || restartPending) return;
@@ -66,9 +80,13 @@ const flush = () => {
   child.kill("SIGTERM");
 };
 
+const flushSoon = () => {
+  debounce ??= setTimeout(() => void flush(), 200);
+};
+
 const onChange = (path: string, event: NodeFS.WatchEventType) => {
   if (changedPaths.get(path) !== "rename") changedPaths.set(path, event);
-  debounce ??= setTimeout(flush, 200);
+  flushSoon();
 };
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- The standalone launcher has no Effect runtime.
@@ -109,6 +127,8 @@ const watchers = packageDirs.flatMap((dir) => {
   return [
     NodeFS.watch(dir, (event, name) => {
       if (name === "package.json") onChange(NodePath.join(dir, name), event);
+      // What was saved while it was held is still known, and counts now.
+      if (name === HOLD) flushSoon();
       if (name !== "src" || event !== "rename") return;
       srcWatcher?.close();
       srcWatcher = watchSrc(src);

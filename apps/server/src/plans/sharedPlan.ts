@@ -37,7 +37,7 @@ export const attachedPlans = (
   thread: SharedPlanThread | undefined,
 ): SharedPlan[] => plans.filter((plan) => plan.threads.some((entry) => sameThread(entry, thread)));
 
-const withChildren = (steps: ReadonlyArray<SharedPlanStep>): SharedPlanStep[] =>
+export const withChildren = (steps: ReadonlyArray<SharedPlanStep>): SharedPlanStep[] =>
   steps.flatMap((step) => [step, ...withChildren(step.steps)]);
 
 function find(plan: SharedPlan, name: string | undefined): SharedPlanStep {

@@ -1,4 +1,5 @@
 import type {
+  DeletedSharedPlanStep,
   EnvironmentId,
   SharedPlan,
   SharedPlanChange,
@@ -102,6 +103,20 @@ export async function changeSharedPlan(
   changes += 1;
   take(answer);
   return answer.planId;
+}
+
+/** The steps deleted from a plan until it was last `modified`, the last one first. */
+export async function fetchDeletedSteps(
+  planId: string,
+  modified: string,
+): Promise<readonly DeletedSharedPlanStep[]> {
+  const query = new URLSearchParams({ plan: planId, modified });
+  const response = await fetch(`/api/plans/deleted?${query}`, { credentials: "include" });
+  if (!response.ok) {
+    throw new Error(`The deleted steps could not be loaded (${response.status}).`);
+  }
+  const body = (await response.json()) as { readonly deleted: readonly DeletedSharedPlanStep[] };
+  return body.deleted;
 }
 
 const isThread = (

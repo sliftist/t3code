@@ -23,7 +23,12 @@ import {
   PLAN_AGENT_PATH,
 } from "./planAgent.ts";
 import { SharedPlanRefusal } from "./sharedPlan.ts";
-import { changeSharedPlan, listSharedPlans, sharedPlansRevision } from "./sharedPlanStore.ts";
+import {
+  changeSharedPlan,
+  listSharedPlans,
+  readDeletedSteps,
+  sharedPlansRevision,
+} from "./sharedPlanStore.ts";
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -120,4 +125,19 @@ const agentRoute = HttpRouter.add(
   }),
 );
 
-export const layer = Layer.mergeAll(listRoute, changeRoute, agentRoute);
+/** The steps deleted from the plan with the id `?plan=`. */
+const deletedRoute = HttpRouter.add(
+  "GET",
+  "/api/plans/deleted",
+  answerErrors(
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const plan = new URLSearchParams(request.url.split("?", 2)[1] ?? "").get("plan") ?? "";
+      const deleted = yield* Effect.promise(() => readDeletedSteps(plan));
+      return yield* HttpServerResponse.json({ deleted });
+    }),
+  ),
+);
+
+export const layer = Layer.mergeAll(listRoute, changeRoute, deletedRoute, agentRoute);

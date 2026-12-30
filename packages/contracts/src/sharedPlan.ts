@@ -88,13 +88,34 @@ export const SharedPlanChangeFields = {
   ),
 };
 
+/** A step that was taken out of a plan, with everything that was under it. */
+export interface DeletedSharedPlanStep {
+  /** Names it among the deleted ones; its name may have been used again since. */
+  id: string;
+  at: string;
+  /** The thread that took it out, unless the user did. */
+  by?: SharedPlanThread;
+  /** The step it was under. */
+  under?: string;
+  step: SharedPlanStep;
+}
+
 /** A change sent by the web app, which may also claim for, release from, delete and edit as text. */
 export const SharedPlanChange = Schema.Struct({
   action: Schema.Union([
     SharedPlanAction,
-    Schema.Literals(["claim", "release", "delete_plan", "edit_text", "remove_finished"]),
+    Schema.Literals([
+      "claim",
+      "release",
+      "delete_plan",
+      "edit_text",
+      "remove_finished",
+      "restore_step",
+    ]),
   ]),
   plan: Schema.optionalKey(Schema.String),
+  /** restore_step: the `id` of the deleted step. */
+  deleted: Schema.optionalKey(Schema.String),
   /** edit_text: the whole plan's text as it was when the edit began, and as it is now. */
   originalText: Schema.optionalKey(Schema.String),
   text: Schema.optionalKey(Schema.String),

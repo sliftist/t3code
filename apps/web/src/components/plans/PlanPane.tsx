@@ -6,6 +6,7 @@ import {
   ChevronLeftIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
+  HistoryIcon,
   ListChecksIcon,
   PencilIcon,
   PlusIcon,
@@ -18,6 +19,7 @@ import { makePlanThreadRef, PLAN_LIST_PANE_ID, replaceSplitThread } from "../../
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { DeletedSteps } from "./DeletedSteps";
 import { PlanPaneHeader } from "./PlanPaneHeader";
 import {
   agoText,
@@ -159,6 +161,7 @@ function PlanView({
   const [folds, setFolds] = useState(DEFAULT_FOLDS);
   const [deleting, setDeleting] = useState(false);
   const [cleaning, setCleaning] = useState(false);
+  const [showsDeleted, setShowsDeleted] = useState(false);
   const finished = countCleanable(plan.steps);
 
   const cleanUp = () => {
@@ -230,6 +233,16 @@ function PlanView({
               <T>Clean up finished</T>
             </Button>
           )}
+          <Button
+            type="button"
+            size="xs"
+            variant={showsDeleted ? "secondary" : "outline"}
+            aria-expanded={showsDeleted}
+            onClick={() => setShowsDeleted(!showsDeleted)}
+          >
+            <HistoryIcon aria-hidden />
+            <T>Deleted steps</T>
+          </Button>
           {deleting ? (
             <>
               <Button type="button" size="xs" variant="destructive" onClick={remove}>
@@ -258,6 +271,7 @@ function PlanView({
           ))}
         </div>
       </div>
+      {showsDeleted ? <DeletedSteps plan={plan} /> : null}
       <StepList
         plan={plan}
         steps={plan.steps}
