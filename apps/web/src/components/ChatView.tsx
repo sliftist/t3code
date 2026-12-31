@@ -394,6 +394,7 @@ import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
 import { ClaimedStepsBar } from "./plans/ThreadPlans";
+import { requestConfirmDialog } from "../confirmDialog";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -3203,7 +3204,7 @@ export default function ChatView(props: ChatViewProps) {
   const toggleKeepFullHistoryStable = useStableCallback(toggleKeepFullHistory);
   const { clearThread, isClearing } = useClearThread();
   const isClearingThread = isClearing(routeThreadKey);
-  const clearThreadStable = useStableCallback(() => {
+  const clearConfirmedThread = useStableCallback(() => {
     if (queuedRunEdit.isEditing) queuedRunEdit.cancelEdit();
     setThreadError(threadId, null);
     void clearThread({
@@ -3212,6 +3213,19 @@ export default function ChatView(props: ChatViewProps) {
       canForceStop: serverConfig?.environment.capabilities.threadForceStop === true,
     });
     focusComposerStable();
+  });
+  const clearThreadStable = useStableCallback(async () => {
+    const confirmed = await requestConfirmDialog(
+      [
+        gt`Clear thread "${{ title: activeThread?.title ?? "" }}"?`,
+        gt`This kills the agent and everything it is running, drops waiting messages and empties the thread.`,
+      ].join("\n"),
+      { variant: "destructive" },
+    );
+    // Another thread can be shown here by now; only the one that was asked about is cleared.
+    if (confirmed === true && currentRouteThreadKeyRef.current === routeThreadKey) {
+      clearConfirmedThread();
+    }
   });
   // A cleared thread shows nothing of the old agent, which is being killed.
   const showsCleared = freshSessionPending && !isSendBusy;
