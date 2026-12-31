@@ -257,6 +257,9 @@ interface BackgroundWorkNowInput {
   readonly stopDisabled: boolean;
   readonly stopping: boolean;
   readonly onStop: () => Promise<void>;
+  /** Stops one piece of the work; absent where the machine can only stop all of it. */
+  readonly onStopTask?: (task: OrchestrationV2PendingBackgroundTask) => void;
+  readonly stoppingTaskIds?: ReadonlySet<string>;
   readonly onOpenThread: (
     threadId: ThreadId,
     environmentId?: EnvironmentId,
@@ -383,6 +386,8 @@ function backgroundWorkNowItem(
         turnItems={input.turnItems}
         onOpenThread={onOpenThread}
         lineLabel={forUser ? undefined : only?.task.label}
+        {...(input.onStopTask ? { onStopTask: input.onStopTask } : {})}
+        {...(input.stoppingTaskIds ? { stoppingTaskIds: input.stoppingTaskIds } : {})}
       />
     ),
   };

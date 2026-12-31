@@ -43,6 +43,8 @@ interface BackgroundWorkCommonProps {
 
 export interface BackgroundWorkDetailsProps extends BackgroundWorkCommonProps {
   readonly onOpenThread: ComponentProps<typeof SubagentTurnItemLink>["onOpenThread"];
+  readonly onStopTask?: (task: OrchestrationV2PendingBackgroundTask) => void;
+  readonly stoppingTaskIds?: ReadonlySet<string>;
 }
 
 function buildBackgroundSections(
@@ -317,23 +319,36 @@ function BackgroundWorkDetailsContent(
             >
               {other.map(({ task, title, command, commandAsTitle, outputItemId, item }, index) => {
                 const isLast = index === other.length - 1 && watches.length === 0;
+                const { onStopTask } = props;
+                const isStopping = props.stoppingTaskIds?.has(task.taskId) === true;
                 const status = (
-                  <BackgroundWorkStatus
-                    label={
-                      (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task]))
-                        ? gt({ context: "status of background work" })`Waiting`
-                        : gt({ context: "status of background work" })`Running`
-                    }
-                    timing={
-                      item?.startedAt
-                        ? {
-                            status: item.status,
-                            startedAt: DateTime.formatIso(item.startedAt),
-                            completedAt: null,
-                          }
-                        : null
-                    }
-                  />
+                  <>
+                    <BackgroundWorkStatus
+                      label={
+                        (item ? item.status === "waiting" : backgroundWorkHoldsCompletion([task]))
+                          ? gt({ context: "status of background work" })`Waiting`
+                          : gt({ context: "status of background work" })`Running`
+                      }
+                      timing={
+                        item?.startedAt
+                          ? {
+                              status: item.status,
+                              startedAt: DateTime.formatIso(item.startedAt),
+                              completedAt: null,
+                            }
+                          : null
+                      }
+                    />
+                    {onStopTask === undefined ? null : (
+                      <InlineButton disabled={isStopping} onClick={() => onStopTask(task)}>
+                        {isStopping ? (
+                          <T>Killing...</T>
+                        ) : (
+                          <T context="verb, ends one running command">Kill</T>
+                        )}
+                      </InlineButton>
+                    )}
+                  </>
                 );
                 return (
                   <BackgroundWorkBranchRow key={task.taskId} isLast={isLast}>

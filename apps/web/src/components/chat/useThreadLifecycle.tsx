@@ -22,6 +22,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type OrchestrationV2PendingBackgroundTask,
   type ProviderDriverKind,
   type ScopedThreadRef,
   type ThreadId,
@@ -61,6 +62,7 @@ import { popOutThread, useReturnToMainWindow } from "../../threadPopoutActions";
 import { threadPopoutsSupported } from "../../threadPopoutStore";
 import { composerDraftHasUserContent, useComposerDraftStore } from "../../composerDraftStore";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
+import { orchestrationEnvironment } from "../../state/orchestration";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
@@ -218,6 +220,9 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     reportFailure: false,
   });
   const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
+  const stopBackgroundTask = useOrchestrationCommand(orchestrationEnvironment.stopBackgroundTask, {
     reportFailure: false,
   });
 
@@ -450,7 +455,49 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     pendingBackgroundTasks,
     useDeadlinePassed(backgroundWorkStop?.retryAt ?? null),
   );
+  const [stoppingTaskIds, setStoppingTaskIds] = useState<ReadonlySet<string>>(() => new Set());
+  /** Stops only this work. While its agent has a turn, that goes on without it. */
+  const stopTask = async (task: OrchestrationV2PendingBackgroundTask) => {
+    if (!activeThread || stoppingTaskIds.has(task.taskId)) return;
+    const threadId = activeThread.id;
+    const subagent = turnItems.findLast(
+      (item) =>
+        item.type === "subagent" &&
+        (item.id === task.itemId ||
+          item.subagentId === task.taskId ||
+          item.nativeItemRef?.nativeId === (task.nativeItemId ?? task.taskId)),
+    );
+    setStoppingTaskIds((current) => new Set(current).add(task.taskId));
+    const result =
+      task.kind === "subagent" && subagent?.type === "subagent"
+        ? await interruptThreadTurn({
+            environmentId,
+            input: { threadId, subagentId: subagent.subagentId },
+          })
+        : await stopBackgroundTask({ environmentId, input: { threadId, taskId: task.taskId } });
+    setStoppingTaskIds((current) => {
+      const next = new Set(current);
+      next.delete(task.taskId);
+      return next;
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      setThreadError(
+        threadId,
+        thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
+          messages(msg("Failed to stop background work.")),
+      );
+    }
+  };
+  const canStopTasks = serverConfig?.environment.capabilities.backgroundTaskStop === true;
+  const stopTaskStable = useStableCallback((task: OrchestrationV2PendingBackgroundTask) => {
+    void stopTask(task);
+  });
   const handleStopBackgroundWork = async () => {
+    // Interrupting would end the running turn with it, so its work is stopped piece by piece.
+    if (runIsLive && canStopTasks) {
+      await Promise.all(pendingBackgroundTasks.map(stopTask));
+      return;
+    }
     if (
       isStoppingBackgroundWork ||
       !activeThread ||
@@ -662,10 +709,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           threadId: activeThread.id,
           tasks: activeBackgroundTasks,
           turnItems,
-          // Interrupt stops the active run first, not this work; the composer owns that Stop.
-          stopDisabled: runIsLive || !canOperateThread || isStoppingBackgroundWork,
-          stopping: isStoppingBackgroundWork,
+          stopDisabled: !canOperateThread || isStoppingBackgroundWork || stoppingTaskIds.size > 0,
+          stopping: isStoppingBackgroundWork || stoppingTaskIds.size > 0,
           onStop: handleStopBackgroundWorkStable,
+          ...(canOperateThread && canStopTasks ? { onStopTask: stopTaskStable } : {}),
+          stoppingTaskIds,
           onOpenThread: onOpenRelatedThreadStable,
         },
         messages,

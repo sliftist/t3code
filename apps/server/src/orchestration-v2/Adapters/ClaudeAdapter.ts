@@ -17857,6 +17857,35 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             );
             stop.accepted = true;
           }),
+          stopBackgroundTask: Effect.fn("ClaudeAdapter.stopBackgroundTask")(
+            function* ({ providerThread, taskId }) {
+              const liveQuery = yield* liveQueryForThread(providerThread);
+              const roster = rosterForNativeThread(
+                yield* Ref.get(pendingBackgroundTasksByNativeThread),
+                liveQuery.nativeThreadId,
+              );
+              // Work derived from its turn item is named by that item instead.
+              const task =
+                roster.get(taskId) ??
+                [...roster.values()].find((candidate) => candidate.nativeItemId === taskId);
+              if (task === undefined) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail: "No running background task with this id belongs to this provider thread",
+                });
+              }
+              yield* liveQuery.query.stopTask(task.taskId);
+            },
+            Effect.mapError((cause) =>
+              cause._tag === "ProviderAdapterSessionStoppedError"
+                ? cause
+                : new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CLAUDE_PROVIDER,
+                    detail: "Background task stop request failed",
+                    cause,
+                  }),
+            ),
+          ),
           awaitBackgroundTasks: Effect.fn("ClaudeAdapter.awaitBackgroundTasks")(
             function* ({ providerThread, taskIds, awaited, needsUserAction }) {
               const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;

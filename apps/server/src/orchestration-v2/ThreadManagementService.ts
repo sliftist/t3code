@@ -21,6 +21,8 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
+  OrchestrationV2StopBackgroundTaskError,
+  type OrchestrationV2StopBackgroundTaskInput,
   OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
@@ -590,6 +592,10 @@ export interface ThreadManagementServiceShape {
   readonly stopWorkflow: (
     input: OrchestrationV2StopWorkflowInput,
   ) => Effect.Effect<void, OrchestrationV2StopWorkflowError>;
+  /** Stops one background command or monitor of the thread's agent, which goes on working. */
+  readonly stopBackgroundTask: (
+    input: OrchestrationV2StopBackgroundTaskInput,
+  ) => Effect.Effect<void, OrchestrationV2StopBackgroundTaskError>;
   /**
    * Kills the thread's agent for a provider that no longer responds, then ends
    * its turn as interrupted. Never kills a process other working threads share.
@@ -2065,6 +2071,62 @@ const make = Effect.gen(function* () {
     (effect, input) => effect.pipe((effect) => threadDispatch.withLock(input.threadId, effect)),
   );
 
+  // Without the thread lock: a command must be stoppable whatever else the thread is doing.
+  const stopBackgroundTask: ThreadManagementServiceShape["stopBackgroundTask"] = Effect.fn(
+    "ThreadManagementService.stopBackgroundTask",
+  )(function* (input) {
+    const refuse = (
+      reason: OrchestrationV2StopBackgroundTaskError["reason"],
+      cause?: unknown,
+    ): OrchestrationV2StopBackgroundTaskError =>
+      new OrchestrationV2StopBackgroundTaskError({
+        ...input,
+        reason,
+        ...(cause === undefined ? {} : { cause }),
+      });
+    const records = yield* orchestrator
+      .getThreadRecords(input.threadId, ["providerThreads"])
+      .pipe(Effect.mapError((cause) => refuse("unavailable", cause)));
+    const limit = yield* DispatchModeLimit;
+    const exceeded =
+      limit === undefined ? undefined : exceededDispatchModeLimit(limit, records.thread);
+    if (limit !== undefined && exceeded !== undefined) {
+      if (limit.refused !== undefined) {
+        yield* Ref.set(limit.refused, {
+          threadId: input.threadId,
+          runtimeMode: records.thread.runtimeMode,
+          interactionMode: records.thread.interactionMode,
+          mode: exceeded,
+        });
+      }
+      return yield* refuse("unavailable");
+    }
+    // Work can outlive a switch to another provider, so the task says whose it is.
+    const providerThread =
+      records.providerThreads.find(
+        (candidate) =>
+          candidate.appThreadId === input.threadId &&
+          candidate.pendingBackgroundTasks?.some((task) => task.taskId === input.taskId) === true,
+      ) ??
+      records.providerThreads.find(
+        (candidate) =>
+          candidate.id === records.thread.activeProviderThreadId &&
+          candidate.appThreadId === input.threadId,
+      );
+    if (records.thread.deletedAt !== null || providerThread?.providerSessionId == null) {
+      return yield* refuse("unavailable");
+    }
+    const runtime = yield* sessions
+      .get(providerThread.providerSessionId)
+      .pipe(Effect.mapError((cause) => refuse("unavailable", cause)));
+    if (Option.isNone(runtime)) return yield* refuse("unavailable");
+    if (runtime.value.stopBackgroundTask === undefined) return yield* refuse("unsupported");
+    yield* runtime.value.stopBackgroundTask({ providerThread, taskId: input.taskId }).pipe(
+      Effect.timeout("10 seconds"),
+      Effect.mapError((cause) => refuse("stop-failed", cause)),
+    );
+  });
+
   const awaitBackgroundTasks: ThreadManagementServiceShape["awaitBackgroundTasks"] = Effect.fn(
     "ThreadManagementService.awaitBackgroundTasks",
   )(function* (input) {
@@ -2408,6 +2470,7 @@ const make = Effect.gen(function* () {
     interruptThread,
     stopDelegatedTasks,
     stopWorkflow,
+    stopBackgroundTask,
     forceStopThread,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
