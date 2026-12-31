@@ -79,7 +79,8 @@ import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
-import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
+import { disarmFreshSession, useFreshSessionArmed } from "./chat/freshSessionArms";
+import { useClearThread } from "./chat/useClearThread";
 import {
   cancelHeldComposerSend,
   countPreparingComposerImages,
@@ -119,6 +120,7 @@ import {
   type ThreadId,
   ProviderInteractionMode,
   resolveIdleCompaction,
+  type RunId,
   RuntimeMode,
 } from "@t3tools/contracts";
 import {
@@ -517,6 +519,7 @@ const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
 const EMPTY_PROVIDER_TURNS: ThreadStructure["providerTurns"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
+const EMPTY_RUN_IDS: ReadonlyArray<RunId> = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 const EMPTY_THREAD_CONTEXTS: ReadonlyArray<ThreadContextRecord> = [];
@@ -678,6 +681,9 @@ export default function ChatView(props: ChatViewProps) {
     refresh: true,
   });
   const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
+  const resumeStoppedQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue, {
     reportFailure: false,
   });
   const loadEarlierThreadHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
@@ -1150,6 +1156,11 @@ export default function ChatView(props: ChatViewProps) {
     !isServerThread || serverProjection === null
       ? null
       : deriveResumableRunId(serverProjection, serverRuntime);
+  // Messages of the user that wait for the running turn, not wakes of the agent's own work.
+  const waitingRunIds =
+    !isServerThread || serverProjection === null
+      ? EMPTY_RUN_IDS
+      : getUserQueuedThreadRuns(serverProjection).map((run) => run.id);
   const canResume =
     serverProjection !== null &&
     canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
@@ -2363,6 +2374,19 @@ export default function ChatView(props: ChatViewProps) {
         thrownErrorMessage(error, messages) ?? gt`Failed to interrupt the current turn.`,
       );
     }
+    if (result._tag === "Failure" || waitingRunIds.length === 0 || queuedRunEdit.isEditing) return;
+    // Stop holds the queue, but what waited there is what the user wants done now.
+    const released = await resumeStoppedQueue({
+      environmentId,
+      input: { threadId: activeThread.id },
+    });
+    if (released._tag === "Failure" && !isAtomCommandInterrupted(released)) {
+      setThreadError(
+        activeThread.id,
+        thrownErrorMessage(squashAtomCommandFailure(released), messages) ??
+          gt`Stopped, but the waiting messages could not be sent.`,
+      );
+    }
   };
   const onInterruptStable = useStableCallback(onInterrupt);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window listener for the desktop snapshot event that focuses the composer
@@ -3177,7 +3201,20 @@ export default function ChatView(props: ChatViewProps) {
     setKeepFullHistory(routeThreadKey, !keepFullHistory);
   };
   const toggleKeepFullHistoryStable = useStableCallback(toggleKeepFullHistory);
-  const armFreshSessionStable = useStableCallback(() => armFreshSession(routeThreadKey));
+  const { clearThread, isClearing } = useClearThread();
+  const isClearingThread = isClearing(routeThreadKey);
+  const clearThreadStable = useStableCallback(() => {
+    if (queuedRunEdit.isEditing) queuedRunEdit.cancelEdit();
+    setThreadError(threadId, null);
+    void clearThread({
+      threadRef: routeThreadRef,
+      queuedRunIds: waitingRunIds,
+      canForceStop: serverConfig?.environment.capabilities.threadForceStop === true,
+    });
+    focusComposerStable();
+  });
+  // A cleared thread shows nothing of the old agent, which is being killed.
+  const showsCleared = freshSessionPending && !isSendBusy;
   const handleRestoreThreadBranch = () => {
     if (!canWriteSourceControl) return;
     if (gitStatusQuery.data?.hasWorkingTreeChanges) {
@@ -3667,7 +3704,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThread,
     resumableRunId,
     hasHeldQueuedRuns,
-    canResume: canResume && missingWorkspace === null,
+    canResume: canResume && missingWorkspace === null && !freshSessionPending,
     isSendBusy,
     isRevertingCheckpoint,
     threadDetailLoading,
@@ -3724,6 +3761,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
+    onClearThread: clearThreadStable,
     onForkLatest,
     resumeCompactionTokens,
     usageLimitsKey,
@@ -4308,6 +4346,11 @@ export default function ChatView(props: ChatViewProps) {
               isSplitPinned={isSplitPinned}
               isSplitPane={splitPane}
               onToggleSplitPin={isServerThread ? handleToggleSplitPin : undefined}
+              onClearThread={
+                freshSessionAvailable && canOperateThread && !freshSessionArmed
+                  ? clearThreadStable
+                  : undefined
+              }
             />
           </header>
         )}
@@ -4387,7 +4430,8 @@ export default function ChatView(props: ChatViewProps) {
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
-                  isWorking={isWorking}
+                  cleared={freshSessionPending}
+                  isWorking={isWorking && !showsCleared}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
                   awaitingUser={
@@ -4422,7 +4466,7 @@ export default function ChatView(props: ChatViewProps) {
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
                   isPreparingWorktree={isPreparingWorktree}
-                  footer={timelineFooter}
+                  footer={showsCleared ? null : timelineFooter}
                   footerStatus={
                     shownThreadSyncPhase === null ? null : (
                       <ThreadSyncStatus phase={shownThreadSyncPhase} loadError={threadLoadError} />
@@ -4630,7 +4674,9 @@ export default function ChatView(props: ChatViewProps) {
                                   queuedRunEdit.isSaving ||
                                   isResuming
                                 }
-                                canResume={canResume && missingWorkspace === null}
+                                canResume={
+                                  canResume && missingWorkspace === null && !freshSessionPending
+                                }
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread
@@ -4639,6 +4685,7 @@ export default function ChatView(props: ChatViewProps) {
                                         ? gt`Workspace folder missing`
                                         : null) ??
                                       threadHandoffSendBlockReason(activeThreadShell, messages) ??
+                                      (isClearingThread ? gt`Killing the agent` : null) ??
                                       (isEnvironmentChanging
                                         ? gt`Preparing machine`
                                         : isRevertingCheckpoint
@@ -4665,7 +4712,7 @@ export default function ChatView(props: ChatViewProps) {
                                 sideChatDisabledReason={sideChatDisabledReason}
                                 onForkLatest={onForkLatest}
                                 onFreshSession={
-                                  freshSessionCommandAvailable ? armFreshSessionStable : undefined
+                                  freshSessionCommandAvailable ? clearThreadStable : undefined
                                 }
                                 onUsageLimitsCommand={
                                   usageLimitsOffered && usageLimitsKey !== null

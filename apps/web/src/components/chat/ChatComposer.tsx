@@ -547,7 +547,7 @@ export interface ChatComposerProps {
   sideChatAvailable?: boolean;
   sideChatDisabledReason?: string | null;
   onForkLatest?: ForkLatest | undefined;
-  /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
+  /** Clears the thread; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
   environmentUnavailable: {
     readonly label: string;

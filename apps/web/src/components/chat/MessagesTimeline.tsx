@@ -379,6 +379,8 @@ interface MessagesTimelineProps {
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
   historyControls?: MessagesTimelineHistoryControls | undefined;
+  /** Shows what came before the thread was cleared, which is hidden. */
+  onShowCleared?: () => void;
   findExpanded?: boolean;
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
@@ -497,6 +499,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
+  onShowCleared,
 }: MessagesTimelineProps) {
   const m = useMessages();
   const windowsHost = useAtomValue(
@@ -1632,6 +1635,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     <>
       {parentThreadLink === null ? listHeaderLeadingContent : null}
       {historyControls ? <TimelineHistoryControl {...historyControls} /> : null}
+      {onShowCleared ? (
+        <div className="messages-timeline-row-frame">
+          <div className="chat-content-lane pb-2">
+            <TimelineHistoryDivider disabled={false} onClick={onShowCleared}>
+              <T>Show messages from before the clear</T>
+            </TimelineHistoryDivider>
+          </div>
+        </div>
+      ) : null}
       {parentThreadLink !== null ? listHeaderLeadingContent : null}
     </>
   );

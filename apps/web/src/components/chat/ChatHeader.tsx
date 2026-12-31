@@ -19,6 +19,7 @@ import { T, useGT, Var } from "gt-react";
 import {
   ArrowRightIcon,
   ChevronDownIcon,
+  EraserIcon,
   PencilIcon,
   PinIcon,
   PinOffIcon,
@@ -96,6 +97,8 @@ interface ChatHeaderProps {
   isSplitPinned?: boolean | undefined;
   isSplitPane?: boolean | undefined;
   onToggleSplitPin?: (() => void) | undefined;
+  /** Kills the agent and clears the thread; absent while there is nothing to clear. */
+  onClearThread?: (() => void) | undefined;
 }
 
 function resolveRenameCommit(input: {
@@ -172,6 +175,7 @@ export const ChatHeader = memo(function ChatHeader({
   isSplitPinned = false,
   isSplitPane = false,
   onToggleSplitPin,
+  onClearThread,
 }: ChatHeaderProps) {
   const gt = useGT();
   const projects = useProjects();
@@ -619,6 +623,23 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {onClearThread === undefined ? null : (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              onClick={onClearThread}
+              aria-label={gt`Clear thread`}
+              className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-secondary/60 px-1.5 text-xs text-foreground transition-colors hover:border-destructive/60 hover:bg-destructive/15 [-webkit-app-region:no-drag]"
+            />
+          }
+          label={<T>Kill the agent and start over with an empty thread</T>}
+          side="bottom"
+        >
+          <EraserIcon className="size-3.5 shrink-0" aria-hidden />
+          <T>Clear</T>
+        </SharedTooltipTrigger>
+      )}
       {isServerThread ? (
         <ThreadPlansMenu
           environmentId={activeThreadEnvironmentId}

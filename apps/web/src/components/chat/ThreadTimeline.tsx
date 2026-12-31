@@ -1,5 +1,5 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
-import { type ComponentProps, useLayoutEffect } from "react";
+import type { OrchestrationV2ProjectedTurnItem, ScopedThreadRef } from "@t3tools/contracts";
+import { type ComponentProps, useLayoutEffect, useState } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
@@ -10,6 +10,17 @@ import {
   timelineHasEphemeralPreviewUrls,
 } from "../ChatView.logic";
 import { MessagesTimeline } from "./MessagesTimeline";
+
+const NO_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [];
+
+/** Where the conversation since the last clear begins. A schedule's fresh runs clear nothing. */
+const clearedBefore = (items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>): number =>
+  items.findLastIndex(
+    ({ item }) =>
+      item.type === "user_message" &&
+      item.freshContext === true &&
+      item.scheduledTaskId === undefined,
+  );
 
 /**
  * The timeline with the streamed text. ChatView reads the thread through its quiet
@@ -24,8 +35,12 @@ export function ThreadTimeline({
   activeThreadKey,
   syncing,
   detailLoading,
+  cleared,
+  historyControls,
   ...timelineProps
-}: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
+}: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries" | "onShowCleared"> & {
+  /** The thread was cleared and nothing was sent since. */
+  cleared: boolean;
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   threadDetailRef: ScopedThreadRef | null;
   entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
@@ -35,7 +50,19 @@ export function ThreadTimeline({
   syncing: boolean;
   detailLoading: boolean;
 }) {
-  const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  const allTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  // What came before a clear stays hidden until asked for, by this thread's key and that clear.
+  const [shownClear, setShownClear] = useState<string | null>(null);
+  const clearedAt = clearedBefore(allTurnItems);
+  const clearKey = `${activeThreadKey}:${allTurnItems[clearedAt]?.item.id}`;
+  // A citation can point at a message from before.
+  const hidesEarlier =
+    !cleared && clearedAt > 0 && shownClear !== clearKey && timelineProps.citationRequest == null;
+  const visibleTurnItems = cleared
+    ? NO_TURN_ITEMS
+    : hidesEarlier
+      ? allTurnItems.slice(clearedAt)
+      : allTurnItems;
   const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
   const serverEntries = useIncrementalTimelineEntries(
     activeThreadKey,
@@ -60,6 +87,13 @@ export function ThreadTimeline({
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
   return (
-    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
+    <MessagesTimeline
+      {...timelineProps}
+      syncing={syncing}
+      timelineEntries={displayedEntries}
+      // Reaching the top loads older turns, which would all be hidden.
+      {...(cleared || hidesEarlier || historyControls === undefined ? {} : { historyControls })}
+      {...(hidesEarlier ? { onShowCleared: () => setShownClear(clearKey) } : {})}
+    />
   );
 }
