@@ -4346,11 +4346,6 @@ export default function ChatView(props: ChatViewProps) {
               isSplitPinned={isSplitPinned}
               isSplitPane={splitPane}
               onToggleSplitPin={isServerThread ? handleToggleSplitPin : undefined}
-              onClearThread={
-                freshSessionAvailable && canOperateThread && !freshSessionArmed
-                  ? clearThreadStable
-                  : undefined
-              }
             />
           </header>
         )}
@@ -4713,6 +4708,11 @@ export default function ChatView(props: ChatViewProps) {
                                 onForkLatest={onForkLatest}
                                 onFreshSession={
                                   freshSessionCommandAvailable ? clearThreadStable : undefined
+                                }
+                                onClearThread={
+                                  freshSessionAvailable && canOperateThread && !freshSessionArmed
+                                    ? clearThreadStable
+                                    : undefined
                                 }
                                 onUsageLimitsCommand={
                                   usageLimitsOffered && usageLimitsKey !== null

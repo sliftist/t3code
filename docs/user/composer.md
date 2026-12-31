@@ -173,7 +173,7 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
 - Provider commands must start the message. `/model` and `$` skills work on any line.
 - `/fork` opens a new thread with the conversation through the last completed agent reply.
 - `/compact` reduces context usage when supported by the provider.
-- `/clear`, or **Clear** at the top of the thread, kills the agent with everything it started, drops waiting messages and empties the thread. Your next message starts a new agent. Earlier messages are kept: choose **Show messages from before the clear**.
+- `/clear`, or **Clear** beside Stop, kills the agent with everything it started, drops waiting messages and empties the thread. Your next message starts a new agent. Earlier messages are kept: choose **Show messages from before the clear**.
 - **Stop** ends the current turn and then sends the messages that were waiting for it.
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
 - Turn on **Settings → Appearance → Thread details → Context window** to view reported context usage. For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).

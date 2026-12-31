@@ -289,6 +289,7 @@ import {
   ComposerPrimaryActions,
   type ComposerStopHandle,
 } from "./ComposerPrimaryActions";
+import { ComposerClearButton } from "./ComposerClearButton";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -549,6 +550,8 @@ export interface ChatComposerProps {
   onForkLatest?: ForkLatest | undefined;
   /** Clears the thread; absent where `/clear` is unavailable. */
   onFreshSession?: (() => void) | undefined;
+  /** Clears the thread by the button beside Stop; absent while there is nothing to clear. */
+  onClearThread?: (() => void) | undefined;
   environmentUnavailable: {
     readonly label: string;
     readonly connection: EnvironmentConnectionPresentation;
@@ -5065,6 +5068,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   )}
                 </button>
                 {collapsedComposerImagePreviews}
+                {props.onClearThread === undefined ? null : (
+                  <ComposerClearButton onClear={props.onClearThread} />
+                )}
                 <CollapsedComposerStopAction
                   key={`${environmentId}:${activeThreadId ?? "new"}`}
                   canOperateThread={canOperateThread}
@@ -5466,6 +5472,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       onCancelDownload={cancelSpeechModelDownload}
                       onStartRecording={startSetupRecording}
                     />
+                    {props.onClearThread === undefined ? null : (
+                      <ComposerClearButton onClear={props.onClearThread} />
+                    )}
                   </ComposerFooterPrimaryActions>
                 </div>
               </div>
