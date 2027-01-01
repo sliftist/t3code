@@ -1,9 +1,10 @@
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { MicIcon, MicOffIcon, SettingsIcon } from "lucide-react";
+import { MaximizeIcon, MicIcon, MicOffIcon, MinimizeIcon, SettingsIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useFullscreen } from "../../hooks/useFullscreen";
 import { cn } from "../../lib/utils";
 import { setMainPaneCollapsed } from "../../splitPaneStore";
 import {
@@ -96,7 +97,11 @@ export function VoiceModeBar() {
           <span className="wrap-anywhere text-sm opacity-80">{detail}</span>
         </span>
       </button>
-      <SystemSettingsButton className="w-16 rounded-2xl" />
+      <div className="flex w-16 shrink-0 flex-col gap-2">
+        {/* The open sidebar has one of its own. */}
+        <FullscreenButton className="flex-1 rounded-2xl [[data-sidebar-state=expanded]_&]:hidden" />
+        <SystemSettingsButton className="flex-1 rounded-2xl" />
+      </div>
     </div>
   );
 }
@@ -122,8 +127,36 @@ export function VoiceModeStrip() {
           <span className="truncate text-xs opacity-80">{detail}</span>
         </span>
       </button>
+      <FullscreenButton className="h-14 w-full rounded-xl" />
       <SystemSettingsButton className="h-14 w-full rounded-xl" />
     </div>
+  );
+}
+
+const SYSTEM_BUTTON_CLASS_NAME =
+  "grid shrink-0 cursor-pointer place-items-center border border-border bg-secondary/60 text-foreground transition-colors hover:bg-secondary";
+
+function FullscreenButton({ className }: { readonly className: string }) {
+  const gt = useGT();
+  const fullscreen = useFullscreen();
+  if (fullscreen === null) return null;
+  const label = fullscreen.active ? gt`Exit full screen` : gt`Full screen`;
+  const Icon = fullscreen.active ? MinimizeIcon : MaximizeIcon;
+  return (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          aria-label={label}
+          onClick={fullscreen.toggle}
+          className={cn(SYSTEM_BUTTON_CLASS_NAME, className)}
+        />
+      }
+      label={label}
+      side="right"
+    >
+      <Icon className="size-5" aria-hidden />
+    </SharedTooltipTrigger>
   );
 }
 
@@ -140,10 +173,7 @@ function SystemSettingsButton({ className }: { readonly className: string }) {
             setMainPaneCollapsed(false);
             void navigate({ to: "/settings" });
           }}
-          className={cn(
-            "grid shrink-0 cursor-pointer place-items-center border border-border bg-secondary/60 text-foreground transition-colors hover:bg-secondary",
-            className,
-          )}
+          className={cn(SYSTEM_BUTTON_CLASS_NAME, className)}
         />
       }
       label={gt`Settings`}
