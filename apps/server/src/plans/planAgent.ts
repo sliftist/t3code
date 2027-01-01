@@ -117,7 +117,7 @@ const tools = [
   {
     name: "t3_plan_read",
     description:
-      'Read the plan the user attached to this thread in T3 Code: what they mean by "the plan", "the T3 plan" or a step of it. Call it without arguments: every step by title with done, claimed by which thread, or free, and the next one in full. With `step`: that step in full. With none attached it lists all plans. Read it before you claim or change anything. Work on the plan only as the user instructs. Always claim the step you are working on (t3_plan_claim). When you finish a step, always commit and push the changes, then mark it finished (t3_plan_update).',
+      'Read the plan the user attached to this thread in T3 Code: what they mean by "the plan", "the T3 plan" or a step of it. Call it without arguments: every step by title with done, claimed by which thread, or free, and the next one in full. With `step`: that step in full. With none attached it lists all plans. Read it before you claim or change anything. Work on the plan only as the user instructs. The plan is optional: what the user asks for without a step is done without one, with no objection and no step added for it. When the user gives you a step, claim it (t3_plan_claim), and when you finish it, commit and push the changes, then mark it finished (t3_plan_update).',
     inputSchema: Tool.getJsonSchemaFromSchema(ReadInput),
     annotations: { readOnlyHint: true, destructiveHint: false },
     // Attaching a plan tells the agent nothing, so it has to know from the start that it can look.
@@ -126,7 +126,7 @@ const tools = [
   {
     name: "t3_plan_claim",
     description:
-      "Claim a top-level step of the plan for this thread before you work on it, so no other thread takes it. The claim covers every step under it and ends when the step is finished. Refused when another thread holds it: pick another step. `release: true` gives up your claim.",
+      "Claim a top-level step of the plan for this thread when the user has you work on that step, so no other thread takes it. Work without a step needs no claim. The claim covers every step under it and ends when the step is finished. Refused when another thread holds it: pick another step. `release: true` gives up your claim.",
     inputSchema: Tool.getJsonSchemaFromSchema(ClaimInput),
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
