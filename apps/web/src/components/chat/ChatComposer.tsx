@@ -7,8 +7,8 @@ import { VoiceInputSetup } from "./VoiceInputSetup";
 import { VoiceHeldText } from "./VoiceModeControls";
 import {
   registerVoiceTarget,
+  selectVoiceTarget,
   settleVoiceTarget,
-  toggleVoiceTarget,
   useVoiceModeOn,
 } from "../../speech/voiceMode/voiceMode";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -290,7 +290,11 @@ import {
   type ComposerStopHandle,
 } from "./ComposerPrimaryActions";
 import { ComposerClearButton } from "./ComposerClearButton";
-import { isComposerBlankArea, isComposerControl } from "./composerClickArea";
+import {
+  isComposerBlankArea,
+  isComposerControl,
+  isComposerEditorFocused,
+} from "./composerClickArea";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -5021,18 +5025,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             data-queued={showsQueued ? "" : undefined}
             data-waiting={showsWaiting ? "" : undefined}
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
-            // All of the box that is not a control of its own belongs to the input.
+            // All of the box that is not a control of its own belongs to the input. A <label> would do
+            // this for a <textarea>, but it cannot focus an editor, which is no form control.
             onMouseDown={(event) => {
+              if (voiceModeOn || !isComposerBlankArea(event)) return;
               // Keeps the focus, and with it the keyboard of a phone, from leaving and coming back.
-              if (!voiceModeOn && isComposerBlankArea(event)) event.preventDefault();
+              event.preventDefault();
+              // On the press, as the browser does it: a click also comes when text was selected by
+              // dragging and let go beside it, and would take the selection away.
+              if (!isComposerCollapsedMobile && !isComposerEditorFocused(event)) {
+                composerEditorRef.current?.focus();
+              }
             }}
             onClick={(event) => {
               if (voiceModeOn) {
                 // The whole input is one large button then, its text too.
-                if (!isComposerControl(event)) toggleVoiceTarget(props.voiceTargetId);
-              } else if (isComposerBlankArea(event)) {
-                if (isComposerCollapsedMobile) expandMobileComposer();
-                else composerEditorRef.current?.focusAtEnd();
+                if (!isComposerControl(event)) selectVoiceTarget(props.voiceTargetId);
+              } else if (isComposerCollapsedMobile && isComposerBlankArea(event)) {
+                expandMobileComposer();
               }
             }}
             className={cn(
@@ -5060,7 +5070,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   onPointerDown={(event) => event.preventDefault()}
                   onClick={
                     voiceModeOn
-                      ? () => toggleVoiceTarget(props.voiceTargetId)
+                      ? () => selectVoiceTarget(props.voiceTargetId)
                       : expandMobileComposerStable
                   }
                   aria-label={gt`Expand composer`}

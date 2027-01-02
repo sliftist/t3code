@@ -355,8 +355,9 @@ function select(target: string | null, discard = false): void {
   send({ type: "start", session, settings: state.settings });
 }
 
-export function toggleVoiceTarget(target: string): void {
-  if (isOn(state.phase)) select(state.selected === target ? null : target);
+/** Voice types into this input from now on. Only ever selects: another click on it changes nothing. */
+export function selectVoiceTarget(target: string): void {
+  if (isOn(state.phase) && state.selected !== target) select(target);
 }
 
 /** An input that can be typed into by voice, for as long as it is shown. */
