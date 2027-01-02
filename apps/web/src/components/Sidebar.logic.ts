@@ -1141,6 +1141,13 @@ export function resolveAdjacentThreadId<T>(input: {
   return threadIds[(currentIndex + step + threadIds.length) % threadIds.length] ?? null;
 }
 
+/** Whether the agent is busy, also while it waits for a command or an agent it goes on after. */
+export function isThreadAtWork(thread: ThreadListStatusInput): boolean {
+  // A guest waiting doesn't hide that the agent is still working.
+  const status = resolveThreadListStatus({ ...thread, pendingGuestMessageCount: 0 });
+  return status === "preparing" || status === "working" || status === "waiting";
+}
+
 /** What the window title says the open thread is doing, in the words its announcer uses. */
 export function resolveWindowTitleThreadStatus(
   thread: ThreadListStatusInput,

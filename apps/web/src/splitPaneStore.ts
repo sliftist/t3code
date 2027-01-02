@@ -226,14 +226,14 @@ function writeStateToUrl(next: SplitPaneState) {
   }
 }
 
-function subscribe(listener: Listener): () => void {
+export function subscribeSplitPanes(listener: Listener): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
 
-function getSnapshot(): SplitPaneState {
+export function readSplitPanes(): SplitPaneState {
   return state;
 }
 
@@ -321,7 +321,7 @@ export function clearSplitThreads(): void {
 }
 
 export function useSplitPaneState(): SplitPaneState {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribeSplitPanes, readSplitPanes, readSplitPanes);
 }
 
 export function useSplitPanes(): readonly SplitPaneEntry[] {

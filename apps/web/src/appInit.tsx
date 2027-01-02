@@ -19,7 +19,13 @@ import {
   dismissChatOverlays,
   retainThreadOverlaysForThread,
 } from "./components/chat/threadOverlayRetention";
-import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
+import { isThreadAtWork, resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
+import {
+  isNoteThreadRef,
+  isPlanThreadRef,
+  readSplitPanes,
+  subscribeSplitPanes,
+} from "./splitPaneStore";
 import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPromptDialog";
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
@@ -151,7 +157,8 @@ function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
 
 /**
  * Names the open thread and its project in the window title, or the app when none is open. A name
- * the user gave the window replaces all of it.
+ * the user gave the window replaces all of it. In front of either stands how many of the threads
+ * shown in the window are at work, as in `▶2 name`.
  * Screen readers read it on Alt+Tab, so it can lead with the thread and what it's doing.
  */
 function startDocumentTitle(router: AppRouter): void {
@@ -159,9 +166,31 @@ function startDocumentTitle(router: AppRouter): void {
   let openThreadRef = readOpenThreadRef(router);
   let onGuestPage = readOnGuestPage();
   let windowName = readWindowTitle(router);
+  // What this window shows: the main pane unless it is folded away, and the panes beside it.
+  const readShownThreadRefs = (): ReadonlyArray<ScopedThreadRef> => {
+    const { panes, mainCollapsed } = readSplitPanes();
+    const refs = new Map(
+      panes
+        .filter(({ threadRef }) => !isNoteThreadRef(threadRef) && !isPlanThreadRef(threadRef))
+        .map(({ key, threadRef }) => [key, threadRef]),
+    );
+    if (openThreadRef !== null && !mainCollapsed) {
+      refs.set(scopedThreadKey(openThreadRef), openThreadRef);
+    }
+    return [...refs.values()];
+  };
+  /** Leads with how many of the shown threads are at work, so that a narrow tab still says it. */
+  const writeTitle = (text: string) => {
+    const working = readShownThreadRefs().filter((ref) => {
+      const thread = appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref));
+      return thread !== null && isThreadAtWork(thread);
+    }).length;
+    const title = working === 0 ? text : `▶${working} ${text}`;
+    if (document.title !== title) document.title = title;
+  };
   const writeWindowName = () => {
     if (windowName === undefined || onGuestPage) return false;
-    if (document.title !== windowName) document.title = windowName;
+    writeTitle(windowName);
     return true;
   };
   const write = async () => {
@@ -204,20 +233,22 @@ function startDocumentTitle(router: AppRouter): void {
       }),
       desktop: isElectron,
     });
-    // Projects change whenever any project does; most changes leave the title alone.
-    if (document.title !== title) document.title = title;
+    writeTitle(title);
   };
-  // The open thread's own shell, since the shell lists skip threads hidden by a tag filter.
-  let unsubscribeOpenThread = () => {};
-  const watchOpenThread = () => {
-    unsubscribeOpenThread();
-    unsubscribeOpenThread =
-      openThreadRef === null
-        ? () => {}
-        : appAtomRegistry.subscribe(
-            environmentThreadShells.quietThreadShellAtom(openThreadRef),
-            write,
-          );
+  // The threads' own shells, since the shell lists skip threads hidden by a tag filter.
+  let unsubscribeThreads: ReadonlyArray<() => void> = [];
+  const watchThreads = () => {
+    const previous = unsubscribeThreads;
+    const refs = new Map(
+      [...readShownThreadRefs(), ...(openThreadRef === null ? [] : [openThreadRef])].map((ref) => [
+        scopedThreadKey(ref),
+        ref,
+      ]),
+    );
+    unsubscribeThreads = [...refs.values()].map((ref) =>
+      appAtomRegistry.subscribe(environmentThreadShells.quietThreadShellAtom(ref), write),
+    );
+    for (const unsubscribe of previous) unsubscribe();
   };
   // The draft store changes on every keystroke; only a new open thread matters here.
   const updateOpenThread = () => {
@@ -234,10 +265,14 @@ function startDocumentTitle(router: AppRouter): void {
     openThreadRef = next;
     onGuestPage = nextOnGuestPage;
     windowName = nextWindowName;
-    watchOpenThread();
+    watchThreads();
     write();
   };
-  watchOpenThread();
+  watchThreads();
+  subscribeSplitPanes(() => {
+    watchThreads();
+    write();
+  });
   appAtomRegistry.subscribe(primaryServerConfigAtom, write, { immediate: true });
   appAtomRegistry.subscribe(environmentProjects.projectsAtom, write);
   subscribeClientSettings(write);
