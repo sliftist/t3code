@@ -158,7 +158,7 @@ function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
 /**
  * Names the open thread and its project in the window title, or the app when none is open. A name
  * the user gave the window replaces all of it. In front of either stands how many of the threads
- * shown in the window are at work, as in `▶2 name`.
+ * shown in the window are at work, as in `⏳2 name`.
  * Screen readers read it on Alt+Tab, so it can lead with the thread and what it's doing.
  */
 function startDocumentTitle(router: AppRouter): void {
@@ -185,7 +185,7 @@ function startDocumentTitle(router: AppRouter): void {
       const thread = appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(ref));
       return thread !== null && isThreadAtWork(thread);
     }).length;
-    const title = working === 0 ? text : `▶${working} ${text}`;
+    const title = working === 0 ? text : `⏳${working} ${text}`;
     if (document.title !== title) document.title = title;
   };
   const writeWindowName = () => {
