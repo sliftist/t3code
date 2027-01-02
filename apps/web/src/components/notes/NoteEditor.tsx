@@ -166,6 +166,20 @@ export default function NoteEditor({
       keybindings: [KeyMod.CtrlCmd | KeyCode.KeyS],
       run: () => saved(),
     });
+    // Without a binding the browser takes this key as Cut, which overwrites the clipboard.
+    created.addAction({
+      id: "t3-note-delete-without-copying",
+      label: "Delete Line or Selection",
+      keybindings: [KeyMod.Shift | KeyCode.Delete],
+      run: (note) => {
+        const nothingSelected = note.getSelections()?.every((selection) => selection.isEmpty());
+        note.trigger(
+          "keyboard",
+          nothingSelected ? "editor.action.deleteLines" : "deleteRight",
+          null,
+        );
+      },
+    });
     // Monaco places the caret by measured widths, which are wrong until the font is there.
     void document.fonts.ready.then(() => editor.remeasureFonts());
     return () => {
