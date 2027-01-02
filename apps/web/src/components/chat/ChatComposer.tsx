@@ -290,6 +290,7 @@ import {
   type ComposerStopHandle,
 } from "./ComposerPrimaryActions";
 import { ComposerClearButton } from "./ComposerClearButton";
+import { isComposerBlankArea, isComposerControl } from "./composerClickArea";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -5020,8 +5021,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             data-queued={showsQueued ? "" : undefined}
             data-waiting={showsWaiting ? "" : undefined}
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
+            // All of the box that is not a control of its own belongs to the input.
+            onMouseDown={(event) => {
+              // Keeps the focus, and with it the keyboard of a phone, from leaving and coming back.
+              if (!voiceModeOn && isComposerBlankArea(event)) event.preventDefault();
+            }}
+            onClick={(event) => {
+              if (voiceModeOn) {
+                // The whole input is one large button then, its text too.
+                if (!isComposerControl(event)) toggleVoiceTarget(props.voiceTargetId);
+              } else if (isComposerBlankArea(event)) {
+                if (isComposerCollapsedMobile) expandMobileComposer();
+                else composerEditorRef.current?.focusAtEnd();
+              }
+            }}
             className={cn(
-              "rounded-2xl transition-[background-color] duration-200",
+              "cursor-text rounded-2xl transition-[background-color] duration-200",
               showsRunning && "bg-info/16 ring-1 ring-info/60 ring-inset",
               showsQueued && "bg-yellow-400/25 ring-1 ring-yellow-500/70 ring-inset",
               showsWaiting && "bg-purple-500/18 ring-1 ring-purple-500/60 ring-inset",
@@ -5140,12 +5155,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 isComposerCollapsedMobile && "hidden",
                 voiceModeOn && "min-h-20 cursor-pointer",
               )}
-              onClick={(event) => {
-                // In voice mode the whole input is one large button; what is on it still works.
-                if (!voiceModeOn || !(event.target instanceof Element)) return;
-                if (event.target.closest("button, a, input") !== null) return;
-                toggleVoiceTarget(props.voiceTargetId);
-              }}
             >
               {isStashMenuOpen && !composerMenuOpen && (
                 <ComposerCommandMenuLayer anchor={composerMenuAnchor} canOverflowTop>
@@ -5418,7 +5427,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     ref={attachExpandedComposerControls}
                     data-chat-composer-controls="footer"
                     data-chat-composer-footer-controls="true"
-                    className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
+                    // In the middle, where a thumb that means Send does not hit the model.
+                    className="relative flex min-w-0 flex-1 items-center justify-center gap-0.5"
                   >
                     {composerControls}
                   </div>
