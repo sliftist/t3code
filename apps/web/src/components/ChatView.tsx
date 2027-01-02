@@ -266,6 +266,7 @@ import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/vo
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
+import { isLastUsedPane, MAIN_PANE_ID } from "../lib/lastUsedPane";
 import { useIsSplitThreadPinned, toggleSplitThread } from "../splitPaneStore";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { toastManager } from "./ui/toast";
@@ -2750,12 +2751,15 @@ export default function ChatView(props: ChatViewProps) {
     setTimelineAnchor,
   });
 
+  // A window of its own has just the one pane.
+  const focusPane = poppedOut ? null : splitPane ? routeThreadKey : MAIN_PANE_ID;
   useFocusComposerOnThreadOpen(
     activeThreadRef,
     workspaceLayoutElement,
     !embedded,
     terminalUiState.terminalOpen,
     isCoarsePointer ? ignoreComposerFocus : focusComposerStable,
+    focusPane,
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window focus listener that refocuses the composer after the window regains focus on a fine pointer
@@ -2782,6 +2786,8 @@ export default function ChatView(props: ChatViewProps) {
         frame = window.requestAnimationFrame(() => {
           frame = null;
           if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
+          // Every pane listens here; only the one used last gets the keyboard back.
+          if (focusPane !== null && !isLastUsedPane(focusPane)) return;
           // Tab in from the browser toolbar focuses a new control; switching windows back
           // restores the old one, which still yields to the composer.
           const active = doc.activeElement;
@@ -2806,6 +2812,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThread?.id,
     embedded,
     focusComposerStable,
+    focusPane,
     isCoarsePointer,
     isMobileViewport,
     terminalUiState.terminalOpen,
